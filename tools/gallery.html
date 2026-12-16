@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Galeria de sprites e sons</title>
+<style>
+  body { margin: 0; padding: 16px; background: #008080; font: 14px Tahoma, Arial, sans-serif; color: #fff; }
+  h1, h2 { margin: 12px 0 8px; font-weight: bold; }
+  .grid { display: flex; flex-wrap: wrap; gap: 10px; }
+  .cell { background: #006868; border: 2px solid #004848; padding: 6px; text-align: center; }
+  .cell canvas { display: block; background: #008080; image-rendering: pixelated; }
+  .cell .row { display: flex; gap: 6px; align-items: flex-end; }
+  .name { margin-top: 4px; font-family: monospace; }
+  .sounds { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { font: 14px Tahoma, Arial, sans-serif; padding: 6px 14px; background: #c0c0c0; color: #000;
+           border: 2px solid; border-color: #fff #808080 #808080 #fff; cursor: pointer; }
+  button:active { border-color: #808080 #fff #fff #808080; }
+</style>
+</head>
+<body>
+<h1>Sprites</h1>
+<div id="sprites" class="grid"></div>
+<h1>Metades (corte)</h1>
+<div id="halves" class="grid"></div>
+<h1>Sons</h1>
+<div id="sounds" class="sounds"></div>
+
+<script type="module">
+import { SPRITES, draw } from '../src/art/sprites.js';
+import { SOUNDS, createSfx } from '../src/art/sfx.js';
+
+const SLICING = ['floppy', 'crt', 'mouse', 'pager', 'stapler', 'cdrom', 'keyboard', 'mug'];
+
+function makeCanvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  return c;
+}
+
+function cell(name, drawers) {
+  const div = document.createElement('div');
+  div.className = 'cell';
+  const row = document.createElement('div');
+  row.className = 'row';
+  for (const [size, opts] of drawers) {
+    const c = makeCanvas(size + 20, size + 20);
+    const g = c.getContext('2d');
+    draw(g, name, c.width / 2, c.height / 2, size, opts);
+    row.appendChild(c);
+  }
+  div.appendChild(row);
+  const label = document.createElement('div');
+  label.className = 'name';
+  label.textContent = name;
+  div.appendChild(label);
+  return div;
+}
+
+const spritesEl = document.getElementById('sprites');
+for (const name of SPRITES) spritesEl.appendChild(cell(name, [[110, {}], [200, {}]]));
+
+const halvesEl = document.getElementById('halves');
+for (const name of SLICING) {
+  halvesEl.appendChild(cell(name, [[110, { half: 'left' }], [110, { half: 'right' }]]));
+}
+
+const sfx = createSfx();
+const soundsEl = document.getElementById('sounds');
+for (const name of SOUNDS) {
+  const b = document.createElement('button');
+  b.textContent = name;
+  b.addEventListener('click', () => { sfx.unlock(); sfx.play(name); });
+  soundsEl.appendChild(b);
+}
+</script>
+</body>
+</html>

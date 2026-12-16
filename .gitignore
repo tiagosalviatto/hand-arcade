@@ -1,4 +1,6 @@
 node_modules/
+# Stray copy of the JARVIS clone brought over from the earlier session folder; not part of this project.
+JARVIS/
 .DS_Store
 Thumbs.db
 *.log

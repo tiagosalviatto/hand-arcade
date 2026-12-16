@@ -1,0 +1,183 @@
+// Browser entry. All browser work happens inside boot(), which only runs when a DOM exists,
+// so importing this module in Node never throws.
+import { createHandInput } from './core/hand.js';
+import { createCameraSource } from './core/sources/camera.js';
+import { createMouseSource } from './core/sources/mouse.js';
+import { draw as drawSprite } from './art/sprites.js';
+import { createSfx } from './art/sfx.js';
+import { GAMES } from './games/index.js';
+import * as kit from './ui/kit.js';
+import { createLifecycle } from './ui/lifecycle.js';
+import { createDesktop } from './ui/desktop.js';
+import { createCursor, CLOSE_RECT, drawCloseButton } from './ui/cursor.js';
+
+const W = 1280;
+const H = 720;
+const LOADING_TEXT = 'Carregando rastreamento de mão…';
+const MOUSE_BUTTON = { x: 460, y: 392, w: 360, h: 72 };
+const ERROR_PANEL = { x: 320, y: 190, w: 640, h: 300 };
+const ERROR_WRAP = 52;
+
+function pad2(n) { return String(n).padStart(2, '0'); }
+
+function clockString() {
+  const d = new Date();
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+function wrapText(str, max) {
+  const words = String(str).split(/\s+/);
+  const lines = [];
+  let line = '';
+  for (const word of words) {
+    if (line && (line + ' ' + word).length > max) { lines.push(line); line = word; }
+    else line = line ? line + ' ' + word : word;
+  }
+  if (line) lines.push(line);
+  return lines.slice(0, 4);
+}
+
+function boot() {
+  const canvas = document.getElementById('game');
+  const statusEl = document.getElementById('status');
+  const g = canvas.getContext('2d');
+  g.imageSmoothingEnabled = false;
+
+  const params = new URLSearchParams(window.location.search);
+  const inputParam = params.get('input') === 'mouse' ? 'mouse' : 'camera';
+  const gameParam = params.get('game');
+
+  const sfx = createSfx();
+  const art = { draw: drawSprite };
+  const desktop = createDesktop({ games: GAMES, art, kit, sfx });
+  const cursor = createCursor();
+  const lifecycle = createLifecycle({
+    games: GAMES,
+    makeCtx: (exit) => ({ W, H, rng: Math.random, sfx, art, kit, exit }),
+  });
+
+  let input = null;
+  let startError = null;
+  const arcade = { lifecycle, input: null };
+  window.__arcade = arcade;
+
+  function startInput(kind) {
+    startError = null;
+    const source = kind === 'mouse' ? createMouseSource(canvas) : createCameraSource();
+    input = createHandInput(source);
+    arcade.input = input;
+    const mine = input;
+    Promise.resolve()
+      .then(() => mine.start())
+      .catch((err) => {
+        if (input === mine) startError = (err && err.message) || String(err);
+      });
+  }
+
+  function switchToMouse() {
+    if (input) { try { input.stop(); } catch (e) { /* ignore */ } }
+    startInput('mouse');
+  }
+
+  startInput(inputParam);
+  if (gameParam) lifecycle.open(gameParam);
+
+  // Unlock audio on first user gesture.
+  const unlock = () => {
+    sfx.unlock();
+    window.removeEventListener('pointerdown', unlock);
+    window.removeEventListener('keydown', unlock);
+  };
+  window.addEventListener('pointerdown', unlock);
+  window.addEventListener('keydown', unlock);
+
+  window.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && lifecycle.current()) lifecycle.close();
+  });
+
+  // Real-mouse support for the error dialog.
+  const pointer = { x: -1, y: -1 };
+  function toCanvas(ev) {
+    const r = canvas.getBoundingClientRect();
+    return { x: ((ev.clientX - r.left) / r.width) * W, y: ((ev.clientY - r.top) / r.height) * H };
+  }
+  const inMouseButton = (p) => p.x >= MOUSE_BUTTON.x && p.x <= MOUSE_BUTTON.x + MOUSE_BUTTON.w
+    && p.y >= MOUSE_BUTTON.y && p.y <= MOUSE_BUTTON.y + MOUSE_BUTTON.h;
+  canvas.addEventListener('pointermove', (ev) => { const p = toCanvas(ev); pointer.x = p.x; pointer.y = p.y; });
+  canvas.addEventListener('pointerdown', (ev) => {
+    if (!errorText()) return;
+    if (inMouseButton(toCanvas(ev))) switchToMouse();
+  });
+
+  function errorText() {
+    if (startError) return startError;
+    if (input && input.status() === 'error') return input.error() || 'Erro desconhecido.';
+    return null;
+  }
+
+  function drawError(text) {
+    const p = ERROR_PANEL;
+    g.fillStyle = 'rgba(0,0,0,0.45)';
+    g.fillRect(0, 0, W, H);
+    kit.panel(g, p.x, p.y, p.w, p.h, { title: 'Erro de rastreamento' });
+    kit.text(g, 'Não foi possível usar a câmera.', p.x + p.w / 2, p.y + 84, { size: 26, bold: true, align: 'center' });
+    wrapText(text, ERROR_WRAP).forEach((line, i) => {
+      kit.text(g, line, p.x + p.w / 2, p.y + 124 + i * 28, { size: 20, align: 'center' });
+    });
+    const b = MOUSE_BUTTON;
+    kit.button(g, b.x, b.y, b.w, b.h, 'Continuar com o mouse', { hot: inMouseButton(pointer) });
+  }
+
+  function drawLoading() {
+    kit.panel(g, W / 2 - 280, H - 150, 560, 64, {});
+    kit.text(g, LOADING_TEXT, W / 2, H - 118, { size: 24, align: 'center', baseline: 'middle' });
+  }
+
+  let setStatus = '';
+  function showStatus(str) {
+    if (str !== setStatus) { setStatus = str; statusEl.textContent = str; }
+  }
+
+  let t0 = null;
+  let last = null;
+  function frame(ts) {
+    if (t0 === null) { t0 = ts; last = ts; }
+    const t = (ts - t0) / 1000;
+    const dt = Math.min((ts - last) / 1000, 0.05);
+    last = ts;
+
+    const err = errorText();
+    const status = input.status();
+    const hand = input.read(t);
+    const wasOpen = !!lifecycle.current();
+
+    g.clearRect(0, 0, W, H);
+    canvas.style.cursor = err ? 'default' : 'none';
+
+    if (err) {
+      showStatus(err);
+      desktop.draw(g, clockString());
+      drawError(err);
+    } else {
+      showStatus(status === 'loading' ? LOADING_TEXT : '');
+      if (wasOpen) lifecycle.update(dt, hand);
+      if (lifecycle.current()) {
+        lifecycle.draw(g);
+        const hot = kit.hit(hand, CLOSE_RECT.x, CLOSE_RECT.y, CLOSE_RECT.w, CLOSE_RECT.h);
+        drawCloseButton(g, kit, art, hot);
+        if (hot && hand.pinchStart) { lifecycle.close(); sfx.play('close'); }
+      } else {
+        // a game that just closed this frame must not let the same pinch open an icon
+        const id = wasOpen ? null : desktop.update(dt, hand);
+        desktop.draw(g, clockString());
+        if (id) lifecycle.open(id);
+        if (status === 'loading') drawLoading();
+      }
+      cursor.draw(g, hand);
+    }
+    window.requestAnimationFrame(frame);
+  }
+  window.requestAnimationFrame(frame);
+}
+
+if (typeof document !== 'undefined') boot();

@@ -4,3 +4,6 @@ JARVIS/
 .DS_Store
 Thumbs.db
 *.log
+
+# Staging copy of the phone proposal page, rebuilt before each publish.
+proposta/mobile/_site/

@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Revamp da Sala de Jogos</title>
+<meta name="claude:search" content="Proposta de revamp de experiência para uma sala de jogos de navegador controlada por rastreamento de mão. A página mostra protótipos animados de cinco telas, com antes e depois, e deixa aprovar ou pedir ajuste em cada uma, escolher três decisões e copiar a resposta. Visual escuro em azul-marinho e verde-água, feita para celular. Também é uma página de validação de design e de aprovação de mockups.">
+<style>
+/* Layout idea: one column for the phone; each screen is a card = animation + three changes + verdict;
+   a fixed bottom bar tracks progress and copies the answer. Single dark theme, matching the game arena. */
+:root {
+  color-scheme: dark;
+  --bg: #0c1826;
+  --panel: #142538;
+  --panel-2: #1b3049;
+  --line: #2b4460;
+  --ink: #eef4fa;
+  --muted: #a3b6ca;
+  --accent: #7fffd4;
+  --accent-ink: #06251d;
+  --ok: #58e08a;
+  --warn: #ffb65c;
+  --font-display: Tahoma, Verdana, "Segoe UI", sans-serif;
+  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.5 var(--font-body);
+  padding-bottom: 96px;
+}
+.wrap { max-width: 720px; margin: 0 auto; padding: 0 16px; }
+header { padding: 22px 0 6px; }
+.eyebrow { margin: 0 0 6px; color: var(--accent); font: 700 12px/1.2 var(--font-display); letter-spacing: .09em; text-transform: uppercase; }
+h1 { margin: 0 0 10px; font: 700 26px/1.2 var(--font-display); text-wrap: balance; }
+h2 { margin: 0 0 6px; font: 700 20px/1.25 var(--font-display); text-wrap: balance; }
+h3 { margin: 18px 0 8px; font: 700 15px/1.3 var(--font-display); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+p { margin: 0 0 12px; }
+.lede { color: var(--muted); }
+.howto { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 14px 0 6px; }
+.howto ol { margin: 0; padding-left: 20px; }
+.howto li { margin: 3px 0; }
+
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 14px; margin: 18px 0; }
+.card.done-ok { border-color: var(--ok); }
+.card.done-fix { border-color: var(--warn); }
+.num { color: var(--accent); font: 700 12px/1 var(--font-display); letter-spacing: .08em; }
+.sub { color: var(--muted); margin-bottom: 12px; }
+
+.stage { position: relative; margin: 0 -6px 8px; }
+canvas { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #06121c; border: 1px solid #000; border-radius: 6px; }
+.stage-bar { display: flex; gap: 8px; align-items: center; margin: 8px 0 12px; flex-wrap: wrap; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { background: transparent; color: var(--muted); border: 0; padding: 9px 14px; font: 600 14px var(--font-body); min-height: 40px; }
+.seg button[aria-pressed="true"] { background: var(--panel-2); color: var(--ink); box-shadow: inset 0 -2px 0 var(--accent); }
+.ghost-btn { background: transparent; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 9px 14px; font: 600 14px var(--font-body); min-height: 40px; }
+.caption { color: var(--muted); font-size: 13.5px; margin: 0 0 10px; }
+
+ul.changes { margin: 0 0 14px; padding-left: 20px; }
+ul.changes li { margin: 5px 0; }
+ul.changes strong { color: var(--ink); }
+
+.verdict { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.verdict button {
+  min-height: 52px; border-radius: 10px; font: 700 16px var(--font-body);
+  background: var(--panel-2); color: var(--ink); border: 2px solid var(--line);
+}
+.verdict button.ok[aria-pressed="true"] { background: var(--ok); border-color: var(--ok); color: #05210f; }
+.verdict button.fix[aria-pressed="true"] { background: var(--warn); border-color: var(--warn); color: #2b1700; }
+.note { display: none; margin-top: 10px; }
+.note.show { display: block; }
+label { display: block; font-weight: 600; margin-bottom: 6px; }
+textarea {
+  width: 100%; min-height: 76px; resize: vertical; border-radius: 8px; border: 1px solid var(--line);
+  background: #0a1522; color: var(--ink); font: 16px/1.4 var(--font-body); padding: 10px;
+}
+
+fieldset { border: 1px solid var(--line); border-radius: 10px; margin: 0 0 12px; padding: 12px 12px 6px; }
+legend { font-weight: 700; padding: 0 6px; }
+.opt { display: flex; gap: 10px; align-items: flex-start; padding: 9px 4px; min-height: 44px; }
+.opt input { width: 22px; height: 22px; margin: 1px 0 0; accent-color: var(--accent); flex: none; }
+.opt span { flex: 1; }
+.rec { color: var(--accent); font-size: 12.5px; font-weight: 700; margin-left: 4px; white-space: nowrap; }
+.why { color: var(--muted); font-size: 14px; margin: 0 0 8px; }
+
+details { border-top: 1px solid var(--line); padding: 12px 0; }
+details:last-of-type { border-bottom: 1px solid var(--line); }
+summary { font-weight: 700; cursor: pointer; min-height: 32px; }
+details ul, details ol { padding-left: 20px; margin: 10px 0 4px; }
+details li { margin: 5px 0; }
+.tbl { overflow-x: auto; margin: 10px 0 4px; }
+table { border-collapse: collapse; width: 100%; min-width: 440px; font-size: 14px; }
+th, td { text-align: left; vertical-align: top; padding: 8px; border: 1px solid var(--line); }
+th { background: var(--panel-2); }
+
+button:focus-visible, summary:focus-visible, textarea:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+.bar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+  background: #0a1522; border-top: 1px solid var(--line);
+  padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
+}
+.bar-in { max-width: 720px; margin: 0 auto; display: flex; gap: 12px; align-items: center; }
+.progress { flex: 1; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.progress b { color: var(--ink); }
+.primary { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 10px; padding: 0 18px; min-height: 48px; font: 700 16px var(--font-body); }
+.copy-fallback { display: none; margin-top: 12px; }
+.copy-fallback.show { display: block; }
+.toast { color: var(--ok); font-weight: 700; margin: 8px 0 0; min-height: 22px; }
+
+/* "Ver grande": the animation fills the phone, turned sideways when the phone is upright. */
+.big { position: fixed; inset: 0; z-index: 50; background: #000; display: none; align-items: center; justify-content: center; }
+.big.show { display: flex; }
+.big canvas { width: auto; height: auto; aspect-ratio: auto; border: 0; border-radius: 0; flex: none; }
+.big .close { position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: rgba(20,37,56,.92); color: var(--ink); border: 1px solid var(--line); border-radius: 999px; padding: 10px 22px; min-height: 44px; font: 700 15px var(--font-body); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <p class="eyebrow">Sala de Jogos · validação</p>
+  <h1>Revamp de experiência</h1>
+  <p class="lede">Cinco telas redesenhadas para o jogo responder a você: sua mão aparece em contorno, cada ação tem impacto, e perder o rastreio pausa o jogo. São protótipos animados; o jogo ainda não foi alterado.</p>
+  <div class="howto">
+    <ol>
+      <li>Veja cada animação. Toque em <b>Ver grande</b> para encher a tela.</li>
+      <li>Marque <b>Aprovar</b> ou <b>Pedir ajuste</b> em cada tela.</li>
+      <li>Responda as três decisões no fim.</li>
+      <li>Toque em <b>Copiar resposta</b> e cole na conversa.</li>
+    </ol>
+  </div>
+</header>
+
+<main id="screens"></main>
+
+<section class="card" id="decisoes">
+  <p class="num">DECISÕES</p>
+  <h2>Três escolhas suas</h2>
+  <p class="sub">A opção marcada é a minha recomendação. Troque se discordar.</p>
+
+  <fieldset>
+    <legend>Como selecionar no menu</legend>
+    <p class="why">As diretrizes do Kinect abandonaram o "pairar e esperar": é lento e ninguém fica melhor nele.</p>
+    <label class="opt"><input type="radio" name="sel" id="sel-pinca" value="Só pinça" checked><span>Só pinça <span class="rec">recomendado</span></span></label>
+    <label class="opt"><input type="radio" name="sel" id="sel-ambos" value="Pinça + segurar parado por 1,2 s"><span>Pinça, e segurar parado por 1,2 s como alternativa</span></label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Em quantas etapas construir</legend>
+    <p class="why">O contorno com mão real é o maior risco: os protótipos usam uma mão sintética, que não treme.</p>
+    <label class="opt"><input type="radio" name="escopo" id="escopo-duas" value="Duas etapas: mão + desktop + efeitos, depois os três jogos" checked><span>Duas etapas: mão, desktop e efeitos primeiro; os três jogos depois <span class="rec">recomendado</span></span></label>
+    <label class="opt"><input type="radio" name="escopo" id="escopo-tudo" value="Tudo de uma vez"><span>Tudo de uma vez</span></label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Clarão vermelho na fúria da impressora</legend>
+    <p class="why">No protótipo ele cobre a tela inteira. Diretrizes de acessibilidade pedem cautela com clarões grandes.</p>
+    <label class="opt"><input type="radio" name="clarao" id="clarao-suave" value="Suavizar: só nas bordas" checked><span>Suavizar: só nas bordas da tela <span class="rec">recomendado</span></span></label>
+    <label class="opt"><input type="radio" name="clarao" id="clarao-forte" value="Manter forte como no protótipo"><span>Manter forte como no protótipo</span></label>
+  </fieldset>
+
+  <label for="obs">Algo mais? (opcional)</label>
+  <textarea id="obs" placeholder="Qualquer observação geral"></textarea>
+</section>
+
+<section class="card" id="contexto">
+  <p class="num">CONTEXTO</p>
+  <h2>O que sustenta a proposta</h2>
+
+  <details>
+    <summary>O que a pesquisa encontrou</summary>
+    <ul>
+      <li><b>O jogador precisa se ver.</b> As diretrizes do Kinect prescrevem uma silhueta sempre visível. Meta e Ultraleap usam mão em contorno translúcido.</li>
+      <li><b>Perder o rastreio deve pausar e ensinar a voltar.</b> Hoje o duelo dá dano sem explicação.</li>
+      <li><b>Sem tato, o som confirma.</b> A Rare trata o áudio como a principal confirmação de contato.</li>
+      <li><b>Alvos maiores que o desenho.</b> "O Kinect treme, seja tolerante" (Harmonix).</li>
+      <li><b>Sair do quadro no menu é descanso,</b> não erro.</li>
+    </ul>
+    <p class="why">Limites: nenhuma fonte documenta um contorno de mão feito de pontos 2D de webcam, então o desenho é nosso. As fontes primárias de "game feel" não puderam ser abertas; os números de tremor, pausa e partículas são pontos de partida.</p>
+  </details>
+
+  <details>
+    <summary>Como será construído</summary>
+    <div class="tbl"><table>
+      <thead><tr><th>Onda</th><th>Frentes</th></tr></thead>
+      <tbody>
+        <tr><td>A</td><td>Contratos novos, escritos pelo orquestrador</td></tr>
+        <tr><td>B</td><td>Motor de efeitos · Mão e rastreio · Arte · Áudio</td></tr>
+        <tr><td>C</td><td>Desktop · Jo-Ken-Pô · Impressora · Corte de Custos</td></tr>
+        <tr><td>D</td><td>Revisão independente</td></tr>
+        <tr><td>E</td><td>Você joga, eu ajusto e meço a taxa de quadros</td></tr>
+      </tbody>
+    </table></div>
+    <p class="why">Mesmo modelo de antes: o modelo de fronteira orquestra e confere cada entrega; nove agentes leves executam uma frente cada, cada um dono dos seus arquivos.</p>
+  </details>
+
+  <details>
+    <summary>O que ainda não foi verificado</summary>
+    <ul>
+      <li><b>O contorno com a sua mão real.</b> Há um teste ao vivo, mas só funciona no notebook: esta página não tem acesso à câmera.</li>
+      <li><b>Taxa de quadros</b> com câmera e efeitos juntos. Será medida na sua máquina.</li>
+      <li><b>Peso.</b> É mais trabalho que a primeira versão inteira.</li>
+    </ul>
+  </details>
+</section>
+
+<section class="card" id="resposta">
+  <p class="num">RESPOSTA</p>
+  <h2>Enviar a validação</h2>
+  <p class="sub">O botão copia um resumo das suas escolhas. Cole na conversa com o Claude.</p>
+  <button class="primary" id="copy-2" type="button" style="width:100%">Copiar resposta</button>
+  <p class="toast" id="toast" role="status" aria-live="polite"></p>
+  <div class="copy-fallback" id="fallback">
+    <label for="out">Não consegui copiar sozinho. Selecione o texto abaixo e copie:</label>
+    <textarea id="out" readonly style="min-height:220px"></textarea>
+  </div>
+</section>
+
+</div>
+
+<div class="bar">
+  <div class="bar-in">
+    <div class="progress" id="progress"><b>0 de 5</b> telas avaliadas</div>
+    <button class="primary" id="copy-1" type="button">Copiar resposta</button>
+  </div>
+</div>
+
+<div class="big" id="big" role="dialog" aria-modal="true" aria-label="Animação em tela cheia">
+  <canvas id="big-canvas" width="1280" height="720"></canvas>
+  <button class="close" id="big-close" type="button">Fechar</button>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

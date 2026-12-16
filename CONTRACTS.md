@@ -14,7 +14,8 @@ This file is the single source of truth for how modules talk to each other.
 - Logical canvas is always **1280 x 720** (`ctx.W`, `ctx.H`). All game coordinates are in these pixels.
 - All on-screen text is Brazilian Portuguese. Code, comments and identifiers are English.
 - Write only the files your task owns. Never edit another task's files.
-- Tests: `node --test tests/` must pass. Tests use only `node:test` and `node:assert`.
+- Tests: `node --test "tests/*.test.mjs"` must pass (run from the project root; Node 24).
+  To run one file: `node --test tests/<name>.test.mjs`. Tests use only `node:test` and `node:assert`.
 
 ## File ownership
 

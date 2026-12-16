@@ -1,0 +1,11 @@
+{
+  "name": "hand-arcade",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Sala de jogos controlada por rastreamento de mão (MediaPipe) no navegador",
+  "scripts": {
+    "test": "node --test tests/",
+    "serve": "python -m http.server 8765"
+  }
+}

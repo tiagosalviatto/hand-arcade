@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sala de Jogos — Proposta de revamp de experiência</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <p class="kicker">Sala de Jogos · proposta para validação</p>
+    <h1>Revamp de experiência: reativo, interativo e bonito</h1>
+    <p class="lede">O rastreamento de mão já funciona. O que falta é o jogo <em>responder</em>: hoje quase nada se move, o jogador não se vê na tela e perder o rastreio não tem tratamento. Esta página traz o benchmark, o diagnóstico, os protótipos animados de cada tela e o plano de construção. Nada do jogo foi alterado ainda.</p>
+    <nav class="toc">
+      <a href="#resumo">Resumo</a>
+      <a href="#bench">Benchmark</a>
+      <a href="#diagnostico">Diagnóstico</a>
+      <a href="#mao">Contorno da mão</a>
+      <a href="#desktop">Desktop</a>
+      <a href="#rps">Jo-Ken-Pô</a>
+      <a href="#duelo">Impressora</a>
+      <a href="#corte">Corte de Custos</a>
+      <a href="#tecnica">Técnica</a>
+      <a href="#plano">Plano</a>
+      <a href="#decisoes">Decisões</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+<section id="resumo">
+  <h2>Resumo</h2>
+  <div class="cards three">
+    <div class="card"><h3>1 · O jogador se vê</h3><p>Um contorno leve da própria mão aparece nos momentos que importam: primeira detecção, leitura de pose, perda e retomada do rastreio. Durante a ação ele recua para um cursor discreto.</p></div>
+    <div class="card"><h3>2 · Tudo responde</h3><p>Cada ação ganha resposta visual e sonora ao mesmo tempo: impacto com pausa de quadros, tremor de tela, partículas, números que saltam, personagens que reagem.</p></div>
+    <div class="card"><h3>3 · O rastreio vira parte da interface</h3><p>Um indicador permanente mostra se a câmera está vendo a mão. Perdeu a mão no meio do jogo: o jogo pausa e mostra como voltar, em vez de punir.</p></div>
+  </div>
+  <p class="note"><strong>Como ler os protótipos:</strong> são animações roteirizadas no mesmo stack do jogo (JavaScript puro + Canvas 2D), com uma mão sintética. Mostram a direção de arte e o ritmo, não o jogo final. A única demonstração com a sua mão real é a do <a href="#mao">contorno ao vivo</a>.</p>
+</section>
+
+<section id="bench">
+  <h2>Benchmark</h2>
+  <p>Três frentes de pesquisa: jogos de Kinect e as diretrizes da Microsoft, diretrizes modernas de hand tracking (Meta, Ultraleap, HoloLens) e game feel. A coluna "Confiança" diz se o achado veio de fonte aberta e lida ou só de memória e trechos de busca.</p>
+
+  <h3>O que os jogos de Kinect resolveram</h3>
+  <table>
+    <thead><tr><th>Problema</th><th>Como resolveram</th><th>O que levamos</th><th>Confiança</th></tr></thead>
+    <tbody>
+      <tr><td>"A câmera está me vendo?"</td><td>As diretrizes do Kinect (HIG v1.8 e v2) prescrevem o <em>User Viewer</em>: uma silhueta do jogador sempre visível, pequena e centralizada no topo, em tela cheia na tela de atração.</td><td>Indicador de mão permanente na barra de tarefas; contorno grande na entrada.</td><td class="ok">Fonte lida</td></tr>
+      <tr><td>Perda de rastreio</td><td>HIG: pausar o processo e guiar o jogador de volta ("mova-se para a esquerda"). O Fruit Ninja Kinect se recalibra em segundos quando o jogador sai da posição.</td><td>Pausa automática + instrução com mão fantasma demonstrando.</td><td class="ok">Fonte lida</td></tr>
+      <tr><td>Selecionar sem botão</td><td>Xbox 360: pairar com anel de progresso (2,5 a 3 s). A HIG v2 abandonou isso: "pairar não é algo em que o usuário fica melhor ou mais rápido". Dance Central eliminou o cursor e usou deslizes.</td><td>Pinça como seleção principal, com retorno analógico e cancelável. Segurar parado só como alternativa.</td><td class="ok">Fonte lida (tempo do 360: trechos de busca)</td></tr>
+      <tr><td>Movimento acidental em menus</td><td>No Fruit Ninja Kinect qualquer movimento da mão no menu contava como corte, e as resenhas reclamam disso. A HIG exige um gesto explícito de engajamento.</td><td>Menu só responde à pinça; deslizes não fazem nada fora do jogo de corte.</td><td class="ok">Fonte lida</td></tr>
+      <tr><td>Imprecisão e atraso</td><td>HIG: "aumente o volume de colisão" além do visual. Harmonix: "o Kinect treme, seja tolerante" e cerca de 100 ms de atraso inevitável, disfarçado pulsando a imagem do jogador no ritmo.</td><td>Alvos magnéticos, áreas de acerto maiores que o desenho, animações no ritmo.</td><td class="ok">Fonte lida</td></tr>
+      <tr><td>Confirmação sem tato</td><td>Rare (Kinect Sports): sem botão, o som é a principal confirmação de contato. HIG: som e imagem sempre juntos.</td><td>Toda ação com som + imagem; áudio em camadas.</td><td class="ok">Fonte lida</td></tr>
+      <tr><td>Fadiga do braço</td><td>HIG: evitar mão erguida por mais que alguns segundos; mão que sai do alcance significa descanso, não erro. Testadores não aguentam mais de 30 minutos seguidos.</td><td>Sair do quadro no menu não gera alerta; rodadas curtas com respiro.</td><td class="ok">Fonte lida</td></tr>
+      <tr><td>Sombra do jogador no Fruit Ninja Kinect</td><td>Resenha confirma que a sombra fica sempre na tela e ajuda a se posicionar. Tamanho, opacidade e regras não aparecem em nenhuma fonte, e um desenvolvedor de outro jogo afirma o contrário.</td><td>Usamos a ideia (contorno discreto na área de jogo), com números nossos.</td><td class="weak">Fraca</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Como produtos atuais mostram a mão</h3>
+  <table>
+    <thead><tr><th>Referência</th><th>O que faz</th><th>O que levamos</th></tr></thead>
+    <tbody>
+      <tr><td>Meta Quest</td><td>Preenchimento translúcido + contorno claro, sumindo no pulso. Os dedos que se aproximam de uma pinça clareiam progressivamente.</td><td>Contorno com preenchimento leve, pulso esmaecido, dedos em destaque durante a leitura.</td></tr>
+      <tr><td>Ultraleap</td><td>Mãos "fantasma" e "contorno" para contrastar com qualquer fundo. Na perda de rastreio: sumir, congelar ou esmaecer.</td><td>Congelar por um instante e esmaecer.</td></tr>
+      <tr><td>Cubism</td><td>Mão fica vermelha ao perder rastreio; se persistir, mensagem explicando. Após recuperar, espera alguns quadros antes de aceitar gestos.</td><td>Cor de estado + mensagem + carência após a volta.</td></tr>
+      <tr><td>HoloLens 2</td><td>Cursor em anel que encolhe conforme o dedo se aproxima e vira ponto no contato.</td><td>Cursor em anel que fecha junto com a pinça.</td></tr>
+      <tr><td>Meta, onboarding</td><td>Mão demonstrativa em laço, até o jogador acertar, seguida de efeito de sucesso.</td><td>Mão fantasma demonstrando a pose pedida.</td></tr>
+    </tbody>
+  </table>
+  <p class="note">Nenhuma fonte documenta o que vamos construir: um contorno bonito a partir de 21 pontos 2D de webcam. A construção e todos os números do contorno são desenho nosso, a ajustar com a sua mão.</p>
+
+  <h3>Game feel: o que dá mais resultado por esforço</h3>
+  <table>
+    <thead><tr><th>Técnica</th><th>Parâmetro de partida</th><th>Onde entra</th></tr></thead>
+    <tbody>
+      <tr><td>Pausa de impacto (hit-stop)</td><td>30 a 50 ms no corte; 50 a 120 ms em golpes</td><td>Corte, dano na impressora, revelação do Jo-Ken-Pô</td></tr>
+      <tr><td>Tremor de tela com decaimento</td><td>4 a 8 px, some em 250 ms</td><td>Dano, crítico, advertência</td></tr>
+      <tr><td>Clarão branco no alvo</td><td>2 quadros</td><td>Todo acerto</td></tr>
+      <tr><td>Partículas em rajada</td><td>8 a 24, vida de 250 a 700 ms</td><td>Cortes, vitórias, cura</td></tr>
+      <tr><td>Achatar e esticar</td><td>volume constante, poucos quadros</td><td>Impressora, ícones, números</td></tr>
+      <tr><td>Aviso de ataque legível</td><td>1,0 a 1,5 s, com cor e pose únicas por ataque</td><td>Impressora</td></tr>
+      <tr><td>Entrada de interface com excesso</td><td>200 a 300 ms, passa 10% do alvo e volta</td><td>Janelas, faixas, placares</td></tr>
+      <tr><td>Combo em semitons</td><td>+1 semitom por acerto, variação de 5%</td><td>Corte</td></tr>
+      <tr><td>Transição de janela</td><td>abre em 260 ms, fecha em 190 ms</td><td>Desktop</td></tr>
+    </tbody>
+  </table>
+  <p class="note">As fontes primárias de game feel ("Juice it or lose it", "The art of screenshake", o livro de Swink) não puderam ser abertas. Os números acima vêm de artigos secundários e são pontos de partida para ajustar a olho, não fatos medidos.</p>
+
+  <details>
+    <summary>Fontes consultadas</summary>
+    <ul class="sources">
+      <li><a href="https://archive.org/details/kinect-human-interface-guidelines-2.0">Kinect Human Interface Guidelines v2.0</a></li>
+      <li><a href="https://learn.microsoft.com/en-us/previous-versions/windows/kinect-1.8/dn188673(v=ieb.10)">KinectInteraction Concepts (v1.8)</a></li>
+      <li><a href="https://gamedeveloper.com/game-platforms/migs-2010-harmonix-s-solution-for-kinect-ui-design">Harmonix: solução de interface do Dance Central</a></li>
+      <li><a href="https://gamedeveloper.com/design/kinect-game-design-tips-from-em-dance-central-em-s-designy-coder-">Dicas de design do Dance Central</a></li>
+      <li><a href="https://www.engadget.com/2011/08/08/fruit-ninja-kinect-review/">Engadget: Fruit Ninja Kinect</a></li>
+      <li><a href="https://www.gamedeveloper.com/design/designing-kinect-games-design-principles-from-mini-ninjas-adventures">Princípios de design de Mini Ninjas Adventures</a></li>
+      <li><a href="https://mcvuk.com/development-news/heard-about-kinect-sports/">Rare: áudio e interface em Kinect Sports</a></li>
+      <li><a href="https://www.nngroup.com/articles/kinect-gestural-ui-first-impressions/">Nielsen Norman Group: interface gestual do Kinect</a></li>
+      <li><a href="https://developers.meta.com/horizon/design/hand-representation/">Meta: representação da mão</a></li>
+      <li><a href="https://developers.meta.com/vr/blog/hands-onboarding-101-how-to-teach-hand-interations/">Meta: onboarding de mãos</a></li>
+      <li><a href="https://docs.ultraleap.com/xr-guidelines/Getting%20started/virtual-hands.html">Ultraleap: mãos virtuais</a></li>
+      <li><a href="https://www.roadtovr.com/cubism-hand-tracking-case-study/">Cubism: estudo de caso de hand tracking</a></li>
+      <li><a href="https://learn.microsoft.com/en-us/windows/mixed-reality/design/direct-manipulation">HoloLens 2: manipulação direta</a></li>
+      <li><a href="https://gery.casiez.net/1euro/">Filtro 1 euro</a></li>
+      <li><a href="https://www.gamedeveloper.com/game-platforms/anatomy-of-an-enemy-attack-in-dark-souls-3">Anatomia de um ataque inimigo em Dark Souls 3</a></li>
+      <li><a href="https://www.gamedeveloper.com/design/opinion-boss-design---tips-from-a-combat-designer">Design de chefes por um designer de combate</a></li>
+      <li><a href="https://developer.mozilla.org/en-US/docs/Web/API/Canvas_API/Tutorial/Optimizing_canvas">MDN: otimização de canvas</a></li>
+      <li><a href="https://www.w3.org/WAI/WCAG22/Understanding/three-flashes-or-below-threshold.html">WCAG 2.2: limite de três clarões</a></li>
+      <li><a href="https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/117">Xbox Accessibility Guideline 117</a></li>
+    </ul>
+  </details>
+</section>
+
+<section id="diagnostico">
+  <h2>Diagnóstico da versão atual</h2>
+  <table>
+    <thead><tr><th>Área</th><th>Hoje</th><th>Consequência</th></tr></thead>
+    <tbody>
+      <tr><td>Representação do jogador</td><td>Um anel branco. A mão em si nunca aparece.</td><td>O jogador não sabe o que a câmera está entendendo; só descobre quando a pose falha.</td></tr>
+      <tr><td>Perda de rastreio</td><td>O cursor some. O jogo continua correndo.</td><td>No duelo, perder a mão significa levar dano sem explicação.</td></tr>
+      <tr><td>Movimento</td><td>Sprites parados, trocas de estado instantâneas, nenhuma partícula além do rastro da lâmina.</td><td>Acertar e errar têm o mesmo peso visual.</td></tr>
+      <tr><td>Impressora</td><td>Três desenhos fixos que se alternam.</td><td>Os ataques são lidos pelo texto, não pela personagem.</td></tr>
+      <tr><td>Jo-Ken-Pô</td><td>Um "?" e um número grande. A revelação é uma troca de imagem.</td><td>Sem tensão nem clímax; não parece um duelo de mãos.</td></tr>
+      <tr><td>Desktop</td><td>Fundo liso, ícones estáticos, jogos abrem com corte seco.</td><td>O tema anos 90 aparece no desenho, não no comportamento.</td></tr>
+      <tr><td>Som</td><td>Um bipe por evento.</td><td>O som não carrega a confirmação, que é o papel dele sem tato.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="mao">
+  <h2>Contorno da mão</h2>
+  <p>A peça central do revamp. O contorno é montado a partir dos 21 pontos que o MediaPipe já entrega: um polígono da palma mais uma "cápsula" arredondada por dedo, unidos numa silhueta só, vazada, com brilho e com o pulso esmaecido. A cor comunica o estado do rastreio.</p>
+  <figure class="wide">
+    <canvas data-mock="ghost.mountGhostStates"></canvas>
+    <figcaption>Os cinco estados. Mão sintética, animada.</figcaption>
+  </figure>
+
+  <div class="live">
+    <h3>Teste com a sua mão</h3>
+    <p>Esta é a única demonstração ao vivo da página. Ela liga a sua câmera, não grava nem envia nada, e desenha o contorno sobre a sua mão. Precisa ser aberta no Chrome ou Edge em <code>http://localhost:8765/proposta/</code>.</p>
+    <p><button id="live-btn" class="btn">Ligar a câmera e testar</button> <span id="live-status" class="status"></span></p>
+    <figure class="wide"><canvas id="live-canvas" width="1280" height="720"></canvas></figure>
+  </div>
+
+  <h3>Quando o contorno aparece</h3>
+  <table>
+    <thead><tr><th>Momento</th><th>Comportamento</th></tr></thead>
+    <tbody>
+      <tr><td>Primeira detecção</td><td>Contorno grande no centro, "Mão detectada!", depois encolhe e voa para o indicador da barra de tarefas.</td></tr>
+      <tr><td>Navegando no menu</td><td>Só o cursor em anel e o indicador pequeno na barra.</td></tr>
+      <tr><td>Lendo uma pose</td><td>Contorno visível, dedos relevantes em destaque, anel de progresso enchendo.</td></tr>
+      <tr><td>Pose reconhecida</td><td>Pulso verde-água e som.</td></tr>
+      <tr><td>Rastreio fraco</td><td>Contorno âmbar.</td></tr>
+      <tr><td>Mão perdida durante um jogo</td><td>Contorno congela, fica vermelho e esmaece; o jogo pausa; uma mão fantasma demonstra o que fazer.</td></tr>
+      <tr><td>Retomada</td><td>Pulso, "Mão detectada!", meio segundo de carência antes de aceitar gestos.</td></tr>
+      <tr><td>Mão fora do quadro no menu</td><td>Nenhum alerta: é descanso. Só o indicador muda de cor.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="desktop">
+  <h2>Desktop e navegação</h2>
+  <div class="ba">
+    <figure><canvas data-mock="desktop.mountBefore"></canvas><figcaption>Antes</figcaption></figure>
+    <figure><canvas data-mock="desktop.mountAfter"></canvas><figcaption>Depois (protótipo animado)</figcaption></figure>
+  </div>
+  <ul>
+    <li><strong>Sequência de entrada</strong> estilo BIOS, que também serve de tela de carregamento do rastreamento.</li>
+    <li><strong>Indicador de mão na barra de tarefas</strong>: miniatura do contorno + estado, sempre visível.</li>
+    <li><strong>Cursor em anel com linguagem de estado</strong>: o anel fecha conforme polegar e indicador se aproximam, e enche na pinça.</li>
+    <li><strong>Alvos magnéticos</strong>: o cursor é puxado para o ícone próximo, e o ícone se levanta.</li>
+    <li><strong>Janelas que abrem do ícone</strong> em 260 ms e voltam para ele em 190 ms.</li>
+    <li><strong>Aviso de perda de rastreio</strong> não bloqueante, com a mão fantasma demonstrando.</li>
+  </ul>
+</section>
+
+<section id="rps">
+  <h2>Pedra, Papel, Tesoura</h2>
+  <div class="ba">
+    <figure><canvas data-mock="rps.mountBefore"></canvas><figcaption>Antes</figcaption></figure>
+    <figure><canvas data-mock="rps.mountAfter"></canvas><figcaption>Depois (protótipo animado)</figcaption></figure>
+  </div>
+  <ul>
+    <li><strong>O jogador vê a própria mão</strong> em contorno, grande, no lado dele da arena, durante toda a rodada.</li>
+    <li><strong>"JO… KEN… PÔ!"</strong> em três batidas, com as duas mãos balançando juntas como no jogo de verdade.</li>
+    <li><strong>Leitura visível</strong>: a ficha da pose que a câmera está vendo fica acesa antes da revelação, então a pose errada é percebida a tempo.</li>
+    <li><strong>Revelação com impacto</strong>: entrada com excesso, pausa de 100 ms, partículas e tremor para quem ganhou; quem perdeu treme, perde cor e encolhe.</li>
+    <li><strong>O computador vira personagem</strong>: um monitor com rosto, que fica convencido quando ganha e chocado quando perde.</li>
+    <li><strong>Perda de rastreio pausa a contagem</strong> em vez de anular a rodada.</li>
+  </ul>
+</section>
+
+<section id="duelo">
+  <h2>Duelo com a Impressora</h2>
+  <div class="ba">
+    <figure><canvas data-mock="duel.mountBefore"></canvas><figcaption>Antes</figcaption></figure>
+    <figure><canvas data-mock="duel.mountAfter"></canvas><figcaption>Depois (protótipo animado)</figcaption></figure>
+  </div>
+  <figure class="wide">
+    <canvas data-mock="duel.mountExpressions"></canvas>
+    <figcaption>A impressora como personagem montada em partes: oito estados animados por código, sem quadros desenhados à mão.</figcaption>
+  </figure>
+  <ul>
+    <li><strong>Impressora animada por partes</strong>: corpo, bandeja, pilha de papel, visor, olhos, sobrancelhas e boca se movem separadamente.</li>
+    <li><strong>Cada ataque tem cor e pose próprias</strong>: laranja com papel tremendo, roxo sugando partículas, bandeja aberta com ponto fraco dourado. Dá para reagir sem ler o texto.</li>
+    <li><strong>A mão do jogador é o personagem</strong>: escudo, onda de choque e tiros saem do contorno da mão.</li>
+    <li><strong>Ataques que atravessam a tela</strong>: bolas de papel voam e quicam no escudo.</li>
+    <li><strong>Dano com peso</strong>: clarão, pausa de impacto, recuo, barra de vida com rastro branco, número flutuante.</li>
+    <li><strong>Fases visíveis</strong>: a impressora fica tonta depois de um crítico e furiosa abaixo de meia vida.</li>
+    <li><strong>Cenário</strong>: escritório à noite no lugar da janela cinza.</li>
+  </ul>
+</section>
+
+<section id="corte">
+  <h2>Corte de Custos</h2>
+  <div class="ba">
+    <figure><canvas data-mock="slice.mountBefore"></canvas><figcaption>Antes</figcaption></figure>
+    <figure><canvas data-mock="slice.mountAfter"></canvas><figcaption>Depois (protótipo animado)</figcaption></figure>
+  </div>
+  <ul>
+    <li><strong>Corte alinhado ao golpe</strong>: as metades se separam na direção do corte, com pausa de 35 ms e risco branco.</li>
+    <li><strong>Detritos por objeto</strong>: café que respinga e mancha a mesa, cacos coloridos do CD, vidro e faísca do monitor, teclas voando.</li>
+    <li><strong>Combo que cresce</strong>: contador, faixa "COMBO x3!" e som subindo um semitom por acerto.</li>
+    <li><strong>Advertência como carimbo</strong>: um carimbo vermelho bate na tela, com tremor e clarão nas bordas.</li>
+    <li><strong>O gerente observa</strong>: a silhueta dele aparece na janela e se aproxima a cada advertência.</li>
+    <li><strong>Cenário com profundidade</strong> e leve paralaxe seguindo a mão.</li>
+  </ul>
+</section>
+
+<section id="tecnica">
+  <h2>O que muda por baixo</h2>
+  <table>
+    <thead><tr><th>Tema</th><th>Decisão</th><th>Motivo</th></tr></thead>
+    <tbody>
+      <tr><td>Renderização</td><td>Continua em Canvas 2D, sem bibliotecas.</td><td>Todas as técnicas acima são desenho barato. O gargalo da máquina é a inferência do MediaPipe, não o desenho. WebGL só se a medição pedir.</td></tr>
+      <tr><td>Pontos da mão</td><td>Os 21 pontos passam a chegar aos jogos (hoje são descartados após virar posição e pose).</td><td>Sem eles não há contorno.</td></tr>
+      <tr><td>Motor de efeitos</td><td>Módulo novo e compartilhado: interpolações, partículas reaproveitadas, tremor, pausa de impacto, clarões, textos flutuantes.</td><td>Hoje cada jogo desenha tudo do zero; os três precisam das mesmas peças.</td></tr>
+      <tr><td>Cache de sprites</td><td>Sprites desenhados uma vez em telas auxiliares e reaproveitados.</td><td>Libera orçamento de quadro para partículas.</td></tr>
+      <tr><td>Estado de rastreio</td><td>Novo ciclo no shell: detectada, fraca, perdida, retomada, com pausa automática dos jogos.</td><td>Diretriz do Kinect e o maior buraco da versão atual.</td></tr>
+      <tr><td>Conforto</td><td>Opção "movimento reduzido" que zera tremor e clarões de tela cheia; nunca mais de um clarão de tela por segundo.</td><td>Diretrizes de acessibilidade para fotossensibilidade.</td></tr>
+      <tr><td>Peso</td><td>Mais código e mais desenho por quadro. Meta: 60 quadros por segundo com a câmera ligada no seu notebook.</td><td>Será medido na sua máquina, não estimado.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="plano">
+  <h2>Plano de construção</h2>
+  <p>Mesmo modelo da primeira versão: o orquestrador (modelo de fronteira) escreve os contratos, distribui tarefas, confere cada entrega por conta própria e resolve o que for transversal. Agentes leves executam uma frente cada, cada um dono dos seus arquivos.</p>
+  <table>
+    <thead><tr><th>Onda</th><th>Frente</th><th>Entrega</th><th>Pronto quando</th></tr></thead>
+    <tbody>
+      <tr><td>A</td><td>0 · Contratos v2 (orquestrador)</td><td>Pontos da mão no estado, API de efeitos, API do contorno, ciclo de rastreio, movimento reduzido</td><td>Contratos escritos; jogos atuais seguem passando nos 168 testes</td></tr>
+      <tr><td rowspan="4">B</td><td>1 · Motor de efeitos</td><td>Interpolações, partículas, tremor, pausa de impacto, clarão, texto flutuante, cache de sprites</td><td>Testes determinísticos passam; 600 partículas simuladas dentro do orçamento</td></tr>
+      <tr><td>2 · Mão e rastreio</td><td>Pontos até os jogos, contorno, estados, pausa, carência na retomada</td><td>Reprodução de uma gravação de perda e retomada gera a sequência de estados esperada</td></tr>
+      <tr><td>3 · Arte v2</td><td>Impressora em partes, monitor-personagem, cenários, detritos</td><td>Galeria mostra tudo animado, sem erro no console</td></tr>
+      <tr><td>4 · Áudio v2</td><td>Camadas, variação de tom, combo em semitons</td><td>Galeria toca cada som; teste confirma duração e contagem</td></tr>
+      <tr><td rowspan="4">C</td><td>5 · Shell v2</td><td>Entrada, cursor em anel, magnetismo, transições, indicador, avisos, menu Iniciar com opções</td><td>Roteiro no simulador: abrir, fechar, perder e retomar a mão</td></tr>
+      <tr><td>6 · Jo-Ken-Pô v2</td><td>Conforme o protótipo</td><td>Regras antigas seguem passando; roteiro completo no simulador</td></tr>
+      <tr><td>7 · Impressora v2</td><td>Conforme o protótipo</td><td>Regras antigas seguem passando; vitória e derrota roteirizadas</td></tr>
+      <tr><td>8 · Corte v2</td><td>Conforme o protótipo</td><td>Regras antigas seguem passando; 2 minutos simulados dentro do orçamento</td></tr>
+      <tr><td>D</td><td>9 · Revisão independente</td><td>Agente que não escreveu o código procura defeitos e os reproduz</td><td>Relatório sem bloqueadores</td></tr>
+      <tr><td>E</td><td>10 · Ajuste com a sua mão</td><td>Você joga, eu ajusto números e meço a taxa de quadros real</td><td>Você diz que está bom</td></tr>
+    </tbody>
+  </table>
+  <p class="note"><strong>Regras que continuam valendo:</strong> agente só escreve os próprios arquivos; não altera contrato; "pronto" só vale depois que o orquestrador roda a verificação; duas tentativas falhas na mesma verificação e a tarefa volta ao orquestrador; nenhuma biblioteca nova.</p>
+
+  <h3>Riscos</h3>
+  <ul>
+    <li><strong>O contorno com mão real pode tremer.</strong> A mão sintética é perfeita; a sua não. Por isso a demonstração ao vivo existe antes de construir.</li>
+    <li><strong>Taxa de quadros não medida.</strong> Mais efeitos sobre uma máquina que já roda o MediaPipe. Se cair, o primeiro corte é a quantidade de partículas; o segundo, rodar a inferência em quadros alternados.</li>
+    <li><strong>Volume.</strong> É mais trabalho que a primeira versão inteira. Dá para entregar em duas etapas: primeiro mão + shell + efeitos, depois os três jogos.</li>
+  </ul>
+</section>
+
+<section id="decisoes">
+  <h2>O que preciso que você decida</h2>
+  <ol class="decisions">
+    <li><strong>Direção visual.</strong> Os protótipos acima estão no caminho certo, ou algum precisa mudar antes de construir?</li>
+    <li><strong>Contorno da mão.</strong> Depois de testar ao vivo: o traço, o brilho e a estabilidade servem?</li>
+    <li><strong>Seleção.</strong> Pinça como padrão. "Segurar parado por 1,2 s" entra como alternativa ou fica de fora? A pesquisa é contra depender dele.</li>
+    <li><strong>Escopo.</strong> Tudo de uma vez, ou em duas etapas (mão + shell + efeitos primeiro)?</li>
+  </ol>
+</section>
+
+</main>
+
+<footer class="wrap foot">
+  <p>Protótipos em <code>proposta/mock/</code>. O jogo em <code>src/</code> não foi alterado.</p>
+</footer>
+
+<script type="module" src="page.js"></script>
+</body>
+</html>

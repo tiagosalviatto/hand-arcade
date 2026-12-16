@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Protótipo em tela cheia</title>
+<style>
+  html, body { margin: 0; background: #000; height: 100%; }
+  canvas { display: block; background: #0b2a30; }
+  body.fit canvas { width: 100vw; height: auto; max-height: 100vh; object-fit: contain; margin: 0 auto; }
+  body.raw canvas { width: 1280px; height: 720px; }
+</style>
+</head>
+<body class="fit">
+<canvas id="c" width="1280" height="720"></canvas>
+<script type="module">
+  // Usage: ver.html?m=duel.mountAfter           -> fits the window
+  //        ver.html?m=duel.mountAfter&raw=1     -> 1:1 pixels (scroll to inspect)
+  //        ver.html?m=duel.frame&t=6.2          -> one frozen frame at timeline time t
+  const p = new URLSearchParams(location.search);
+  const [modName, fnName] = (p.get('m') || 'ghost.mountGhostStates').split('.');
+  if (p.get('raw')) document.body.className = 'raw';
+  const canvas = document.getElementById('c');
+  const mod = await import(`./mock/${modName}.js`);
+  if (fnName === 'frame') {
+    canvas.width = 1280; canvas.height = 720;
+    mod.frame(canvas.getContext('2d'), Number(p.get('t') || 0));
+  } else {
+    mod[fnName](canvas);
+  }
+  window.__mock = mod;
+</script>
+</body>
+</html>

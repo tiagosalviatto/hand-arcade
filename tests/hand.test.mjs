@@ -364,20 +364,22 @@ test('two hands are tracked independently', () => {
   assert.equal(s.x, a.x, 'primary is the first hand in the frame');
   assert.equal(s.pinch, true);
 
-  // Order flips: the primary changes but each hand keeps its own continuity.
+  // Order flips: the primary is sticky and each hand keeps its own continuity.
   const t = 31 * DT;
   s = tr.update(frame(
     t,
     raw(0.8, 0.5, { handedness: 'Right', gesture: 'Open_Palm' }),
     raw(0.2 + 0.4 * t, 0.5, { handedness: 'Left', pinchDist: 0.2, gesture: 'Closed_Fist' }),
   ));
-  assert.equal(s.hands[0].handedness, 'Right');
-  assert.equal(s.hands[1].handedness, 'Left');
-  assert.equal(s.pose, 'palm');
-  assert.equal(s.pinch, false);
-  assert.ok(s.hands[1].pinch);
-  near(s.hands[0].x, 0.8, 0.01);
-  assert.equal(s.hands[1].pose, 'fist');
+  assert.equal(s.hands[0].handedness, 'Left');
+  assert.equal(s.hands[1].handedness, 'Right');
+  assert.equal(s.hands[0].id, a.id, 'hand ids are stable across an order flip');
+  assert.notEqual(s.hands[0].id, s.hands[1].id);
+  assert.equal(s.pose, 'fist');
+  assert.equal(s.pinch, true);
+  assert.ok(!s.hands[1].pinch);
+  near(s.hands[1].x, 0.8, 0.01);
+  assert.equal(s.hands[1].pose, 'palm');
 });
 
 test('two unlabelled hands are matched by nearest position', () => {
@@ -395,10 +397,10 @@ test('two unlabelled hands are matched by nearest position', () => {
   // Swap order in the frame: the pinching hand near x=0.2 must stay the pinching one.
   s = tr.update(frame(21 * DT, raw(0.8, 0.5, { handedness: '' }), raw(0.2, 0.5, { handedness: '', pinchDist: 0.2 })));
   assert.equal(s.hands.length, 2);
-  assert.equal(s.hands[0].pinch, false);
-  near(s.hands[0].x, 0.8, 0.01);
-  assert.equal(s.hands[1].pinch, true);
-  near(s.hands[1].x, 0.2, 0.01);
+  assert.equal(s.hands[0].pinch, true);
+  near(s.hands[0].x, 0.2, 0.01);
+  assert.equal(s.hands[1].pinch, false);
+  near(s.hands[1].x, 0.8, 0.01);
 });
 
 test('a third hand in a frame is ignored', () => {

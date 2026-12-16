@@ -5,6 +5,8 @@ import * as kit from '../src/ui/kit.js';
 import { createGame, TUNING, meta, segmentHitsCircle, difficultyAt } from '../src/games/slice.js';
 import { fakeCtx, fakeG, makeHand, emptyHand, seededRng } from './helpers.mjs';
 
+TUNING.endGuard = 0; // the end-screen guard is covered by tests/review.test.mjs
+
 const W = 1280;
 const H = 720;
 const DT = 1 / 60;
@@ -198,7 +200,7 @@ test('three strikes end the game', () => {
   // three memos in one swipe also end it
   const b = setup();
   for (let i = 0; i < 3; i++) b.game.spawn('memo', 300 + i * 300, 360, 0, 0);
-  swipe(b.game, [[100, 360], [1100, 360]]);
+  swipe(b.game, [[100, 360], [600, 360], [1100, 360]]);
   assert.equal(b.game.state.strikes, 3);
   assert.equal(b.game.state.phase, 'over');
 });
@@ -206,7 +208,7 @@ test('three strikes end the game', () => {
 test('combo: three items in one swipe give a bonus equal to the count', () => {
   const { ctx, game } = setup();
   for (let i = 0; i < 3; i++) game.spawn('floppy', 300 + i * 300, 360, 0, 0);
-  swipe(game, [[100, 360], [1100, 360]]);
+  swipe(game, [[100, 360], [600, 360], [1100, 360]]);
   assert.equal(game.state.score, 6); // 3 cuts + 3 bonus
   assert.ok(ctx.log.sfx.includes('combo'));
 });
@@ -214,7 +216,7 @@ test('combo: three items in one swipe give a bonus equal to the count', () => {
 test('combo: two items give no bonus', () => {
   const { ctx, game } = setup();
   for (let i = 0; i < 2; i++) game.spawn('floppy', 400 + i * 300, 360, 0, 0);
-  swipe(game, [[100, 360], [1100, 360]]);
+  swipe(game, [[100, 360], [600, 360], [1100, 360]]);
   assert.equal(game.state.score, 2);
   assert.ok(!ctx.log.sfx.includes('combo'));
 });
@@ -303,7 +305,7 @@ test('autoSpawn = false spawns nothing', () => {
 
 function toOver(game) {
   for (let i = 0; i < 3; i++) game.spawn('memo', 300 + i * 300, 360, 0, 0);
-  swipe(game, [[100, 360], [1100, 360]]);
+  swipe(game, [[100, 360], [600, 360], [1100, 360]]);
   assert.equal(game.state.phase, 'over');
 }
 

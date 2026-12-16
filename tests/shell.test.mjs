@@ -244,7 +244,7 @@ test('cursor: draws only when the hand is present; close button draws', () => {
   cursor.draw(g2, makeHand({ present: true, pinch: true }));
   assert.ok(g2.calls.fill > 0);
 
-  assert.deepEqual(CLOSE_RECT, { x: 1208, y: 8, w: 64, h: 64 });
+  assert.deepEqual(CLOSE_RECT, { x: 1208, y: 0, w: 72, h: 72 }); // reaches the screen corner
   const names = [];
   drawCloseButton(fakeG(), kit, { draw(g_, n) { names.push(n); } }, true);
   assert.deepEqual(names, ['icon_close']);

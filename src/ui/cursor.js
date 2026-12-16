@@ -5,7 +5,9 @@ const H = 720;
 const RING_RADIUS = 22;
 const RING_PINCH_RADIUS = 12;
 
-export const CLOSE_RECT = { x: 1280 - 72, y: 8, w: 64, h: 64 };
+// Reaches the screen edges on purpose: hand coordinates are clamped to the canvas, so a hand
+// pushed into the top-right corner must still land inside the rect.
+export const CLOSE_RECT = { x: 1280 - 72, y: 0, w: 72, h: 72 };
 
 export function createCursor() {
   function draw(g, hand) {

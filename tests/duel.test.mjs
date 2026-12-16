@@ -8,6 +8,7 @@ import { SPRITES } from '../src/art/sprites.js';
 import { emptyHand, makeHand, fakeCtx, fakeG, fixedRng, seededRng, run, runUntil } from './helpers.mjs';
 
 const { TUNING, pickAttack, timingsFor } = duel;
+TUNING.END_GUARD = 0; // the end-screen guard is covered by tests/review.test.mjs
 const DT = 1 / 60;
 const JAM = 0.1;    // fixedRng value that picks jam
 const TONER = 0.5;  // ... toner

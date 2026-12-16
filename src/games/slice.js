@@ -10,6 +10,7 @@ export const TUNING = {
   hitRadius: 64,           // deliberately generous
   // slicing
   sliceSpeed: 1.2,         // normalized units / second; slower hands never cut
+  maxSegment: 560,         // px; a longer one-frame jump is a tracking glitch and never cuts
   comboWindow: 0.3,        // seconds
   comboMinCount: 3,        // cuts inside the window that trigger the bonus (bonus = count)
   // physics
@@ -36,6 +37,7 @@ export const TUNING = {
   // rules
   maxStrikes: 3,
   missCountsAsStrike: true,
+  endGuard: 0.5,           // s after game over before the end-screen buttons accept a pinch
   // caps
   maxItems: 40,
   maxHalves: 80,
@@ -90,6 +92,7 @@ export function createGame(ctx) {
   let time = 0;
   let spawnTimer = 0;
   let lastHand = null;
+  let overTime = 0;
   let items = [];
   let halves = [];
   let texts = [];
@@ -106,6 +109,7 @@ export function createGame(ctx) {
 
   function resetAll() {
     phase = 'play';
+    overTime = 0;
     score = 0;
     strikes = 0;
     time = 0;
@@ -195,39 +199,66 @@ export function createGame(ctx) {
     recentCuts.push(time);
   }
 
+  // Previous positions are kept per hand IDENTITY (hand.id from the tracker), not per array
+  // index: the order of `hands` can change between frames, and mixing two hands' positions
+  // would draw a phantom cut line between them.
+  const prevId = [null, null];
+  const slotUsed = [false, false];
+
+  function slotFor(id) {
+    for (let k = 0; k < MAX_HANDS; k++) if (prevOk[k] && prevId[k] === id && !slotUsed[k]) return k;
+    for (let k = 0; k < MAX_HANDS; k++) {
+      if (!slotUsed[k] && !prevOk[k]) { prevId[k] = id; return k; }
+    }
+    for (let k = 0; k < MAX_HANDS; k++) {
+      if (!slotUsed[k]) { prevId[k] = id; prevOk[k] = false; return k; }
+    }
+    return -1;
+  }
+
   function processCuts(hands) {
     const T = TUNING;
     const n = Math.min(hands.length, MAX_HANDS);
+    slotUsed[0] = false;
+    slotUsed[1] = false;
     for (let h = 0; h < n; h++) {
       const hd = hands[h];
+      const k = slotFor(hd.id === undefined ? h : hd.id);
+      if (k < 0) continue;
+      slotUsed[k] = true;
       const cx = hd.x * W;
       const cy = hd.y * H;
+      // Between camera frames the hand state repeats unchanged: nothing new to test or draw.
+      if (prevOk[k] && cx === prevX[k] && cy === prevY[k]) continue;
       const fast = hd.speed >= T.sliceSpeed;
-      if (fast && prevOk[h]) {
-        const ax = prevX[h];
-        const ay = prevY[h];
-        for (let i = 0; i < items.length; i++) {
-          const it = items[i];
-          if (it.dead) continue;
-          if (segmentHitsCircle(ax, ay, cx, cy, it.x, it.y, T.hitRadius)) {
-            cutItem(it);
-            if (phase === 'over') break;
+      if (fast && prevOk[k]) {
+        const ax = prevX[k];
+        const ay = prevY[k];
+        // A single-frame jump longer than maxSegment is a tracking glitch, not a swipe.
+        if (Math.hypot(cx - ax, cy - ay) <= T.maxSegment) {
+          for (let i = 0; i < items.length; i++) {
+            const it = items[i];
+            if (it.dead) continue;
+            if (segmentHitsCircle(ax, ay, cx, cy, it.x, it.y, T.hitRadius)) {
+              cutItem(it);
+              if (phase === 'over') break;
+            }
           }
         }
       }
       if (fast) {
-        const tr = trails[h];
+        const tr = trails[k];
         const p = tr.pts[tr.head];
         p.x = cx; p.y = cy; p.age = 0;
         tr.head = (tr.head + 1) % tr.pts.length;
         if (tr.count < tr.pts.length) tr.count += 1;
       }
-      prevX[h] = cx;
-      prevY[h] = cy;
-      prevOk[h] = true;
+      prevX[k] = cx;
+      prevY[k] = cy;
+      prevOk[k] = true;
       if (phase === 'over') break;
     }
-    for (let h = n; h < MAX_HANDS; h++) prevOk[h] = false;
+    for (let k = 0; k < MAX_HANDS; k++) if (!slotUsed[k]) prevOk[k] = false;
 
     // compact cut items
     let w = 0;
@@ -312,6 +343,8 @@ export function createGame(ctx) {
     update(dt, hand) {
       lastHand = hand || null;
       if (phase === 'over') {
+        overTime += dt;
+        if (overTime < TUNING.endGuard) return;
         const action = ctx.kit.endScreenAction(ctx, hand);
         if (action === 'again') game.start();
         else if (action === 'exit') ctx.exit();

@@ -28,6 +28,7 @@ export const TUNING = {
   // Frame-to-frame gap (seconds) above which a hand is treated as a fresh start:
   // filter reset to the raw position, velocity 0.
   maxGap: 0.25,
+  jumpReset: 0.3,     // normalized; a hand that dropped out and returns farther than this restarts with velocity 0
 
   // Hands tracked at once.
   maxHands: 2,
@@ -109,8 +110,10 @@ function filterStep(f, v, dt, P) {
 
 // ---- Per-hand state ----
 
-function newSlot() {
+function newSlot(id) {
   return {
+    id,            // stable for as long as this hand stays tracked
+    held: false,   // the previous update had no observation for this hand
     seen: false,
     handedness: '',
     fx: newFilter(), fy: newFilter(),
@@ -125,7 +128,11 @@ function newSlot() {
 function observe(s, t, raw, P) {
   const g = mapGesture(raw.gesture);
   const gap = t - s.lastT;
-  const fresh = !s.seen || gap > P.maxGap;
+  // A hand that dropped out and comes back somewhere else is not a swipe: restart its motion
+  // so the jump does not read as a huge velocity.
+  const jumped = s.held && Math.hypot(raw.x - s.x, raw.y - s.y) > P.jumpReset;
+  const fresh = !s.seen || gap > P.maxGap || jumped;
+  s.held = false;
 
   if (fresh) {
     s.fx = newFilter();
@@ -181,6 +188,7 @@ function observe(s, t, raw, P) {
 
 // No frame contained this hand: hold the last position (velocity 0) while inside the grace.
 function hold(s) {
+  s.held = true;
   s.vx = 0;
   s.vy = 0;
   s.pinchStart = false;
@@ -189,6 +197,7 @@ function hold(s) {
 
 function slotView(s) {
   return {
+    id: s.id,
     x: s.x, y: s.y, vx: s.vx, vy: s.vy, speed: Math.hypot(s.vx, s.vy),
     pinch: s.pinch, pose: s.pose, handedness: s.handedness,
   };
@@ -198,6 +207,7 @@ export function createTracker(opts) {
   const P = Object.assign(Object.create(TUNING), opts || {});
   let slots = [];
   let lastPrimary = null;
+  let nextId = 1;
 
   function validHand(h) {
     return h && Number.isFinite(h.x) && Number.isFinite(h.y);
@@ -226,7 +236,7 @@ export function createTracker(opts) {
       if (best && (bestD <= P.matchRadius || slots.length >= P.maxHands)) {
         s = best;
       } else {
-        s = newSlot();
+        s = newSlot(nextId++);
         slots.push(s);
       }
       assign[i] = s;
@@ -257,8 +267,10 @@ export function createTracker(opts) {
       });
       for (const s of slots) if (!observed.has(s)) hold(s);
 
-      let primary = raws.length > 0 ? assign[0] : null;
-      if (!primary) primary = slots.includes(lastPrimary) ? lastPrimary : slots[0] || null;
+      // The primary hand is sticky: it stays primary for as long as it is tracked, whatever
+      // order the recognizer lists the hands in. Only when it is gone does another take over.
+      let primary = slots.includes(lastPrimary) ? lastPrimary : null;
+      if (!primary) primary = raws.length > 0 ? assign[0] : slots[0] || null;
       lastPrimary = primary;
 
       const ordered = primary ? [primary, ...slots.filter((s) => s !== primary)] : [];

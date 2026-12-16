@@ -4,6 +4,8 @@ import * as kit from '../src/ui/kit.js';
 import { meta, TUNING, createGame, judge, readPlayerMove, MOVES } from '../src/games/rps.js';
 import { fakeCtx, fakeG, fixedRng, run, runUntil, makeHand, emptyHand } from './helpers.mjs';
 
+TUNING.endGuard = 0; // the end-screen guard is covered by tests/review.test.mjs
+
 // rng values that make the computer pick each move: floor(r * 3)
 const CPU = { fist: 0.0, palm: 0.4, victory: 0.8 };
 

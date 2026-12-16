@@ -11,6 +11,7 @@ export const TUNING = {
   retryTime: 1.2,        // s of "Não entendi. De novo!"
   revealTime: 2.0,       // s showing both moves and the round result
   winScore: 2,           // first to this many wins the match
+  endGuard: 0.5,         // s after the match ends before the end-screen buttons accept a pinch
 };
 
 export const MOVES = ['fist', 'palm', 'victory']; // pedra, papel, tesoura
@@ -64,6 +65,7 @@ export function createGame(ctx) {
   let lastResult = null;
   let winner = null;
   let last = null;
+  let overTime = 0;
 
   function init() {
     phase = 'intro';
@@ -76,6 +78,7 @@ export function createGame(ctx) {
     cpuMove = null;
     lastResult = null;
     winner = null;
+    overTime = 0;
   }
 
   function enterCountdown() {
@@ -178,6 +181,8 @@ export function createGame(ctx) {
     update(dt, hand) {
       last = hand;
       if (phase === 'over') {
+        overTime += dt;
+        if (overTime < T.endGuard) return;
         const action = ctx.kit.endScreenAction(ctx, hand);
         if (action === 'again') this.start();
         else if (action === 'exit') ctx.exit();

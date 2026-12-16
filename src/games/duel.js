@@ -29,6 +29,8 @@ export const TUNING = {
   HEAL_AMOUNT: 1,
   // Printer looks angry at or below this HP.
   ANGRY_HP: 6,
+  // Seconds after the duel ends before the end-screen buttons accept a pinch.
+  END_GUARD: 0.5,
 };
 
 export const TEXT = {
@@ -104,6 +106,7 @@ export function createGame(ctx) {
   let telegraphTime = 0;  // total length of the current telegraph
   let clock = 0;          // animation time only (sum of dt)
   let lastHand = emptyHand();
+  let overTime = 0;
 
   function play(name) { ctx.sfx.play(name); }
 
@@ -178,6 +181,7 @@ export function createGame(ctx) {
       timer = TUNING.INTRO_TIME;
       telegraphTime = 0;
       clock = 0;
+      overTime = 0;
     },
 
     update(dt, hand) {
@@ -185,6 +189,8 @@ export function createGame(ctx) {
       clock += dt;
 
       if (phase === 'over') {
+        overTime += dt;
+        if (overTime < TUNING.END_GUARD) return;
         const action = ctx.kit.endScreenAction(ctx, lastHand);
         if (action === 'again') api.start();
         else if (action === 'exit') ctx.exit();

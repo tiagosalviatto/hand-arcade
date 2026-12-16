@@ -48,7 +48,9 @@ Defined in `src/core/handstate.js` (`emptyHand()`, `makeHand(partial)`, `POSES`)
   pose: 'none',       // debounced: 'none' | 'fist' | 'palm' | 'victory' | 'thumb_up' | 'point'
   poseHeld: 0,        // seconds the current pose has been held continuously
   hands: []           // 0..2 entries, primary first, each:
-                      // { x, y, vx, vy, speed, pinch, pose, handedness: 'Left'|'Right'|'' }
+                      // { id, x, y, vx, vy, speed, pinch, pose, handedness: 'Left'|'Right'|'' }
+                      // id is stable while that hand stays tracked. The primary hand is sticky: it
+                      // stays hands[0] until it is lost, whatever order the recognizer reports.
 }
 ```
 
@@ -174,7 +176,7 @@ Sound names (exact): `click`, `open`, `close`, `countdown`, `go`, `win`, `lose`,
 - `index.html` holds `<canvas id="game" width="1280" height="720">`, scaled by CSS to fit the window (letterboxed).
 - URL parameter `?input=camera` (default) | `mouse`. `?game=<id>` opens that game directly.
 - Desktop menu lists `GAMES` from `src/games/index.js`. Hover an icon with the hand and pinch to open it.
-- While a game runs: close button (top-right, 64x64 px hit area). Hover + pinch closes the game -> desktop.
+- While a game runs: close button (top-right corner, 72x72 px hit area reaching the screen edges). Hover + pinch closes the game -> desktop.
 - Loop: `requestAnimationFrame` -> `hand = input.read(t)` -> `game.update(dt, hand)` -> `game.draw(g)` -> cursor on top.
 - If the camera or MediaPipe fails, show a dialog with the error and a button to continue with the mouse.
 - `src/ui/lifecycle.js` (pure, Node-testable): `createLifecycle({ games, makeCtx })` ->

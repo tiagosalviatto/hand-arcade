@@ -18,6 +18,19 @@ const MOUSE_BUTTON = { x: 460, y: 392, w: 360, h: 72 };
 const ERROR_PANEL = { x: 320, y: 190, w: 640, h: 300 };
 const ERROR_WRAP = 52;
 
+const LOAD_TIMEOUT_MS = 25000;
+
+// Browser/library errors arrive in English; show the player a Portuguese explanation.
+function friendlyError(raw) {
+  const s = String(raw || '');
+  if (/NotAllowed|Permission|denied/i.test(s)) return 'A permissão da câmera foi negada. Libere a câmera no navegador e recarregue a página.';
+  if (/NotFound|Requested device not found|no camera/i.test(s)) return 'Nenhuma câmera foi encontrada neste computador.';
+  if (/NotReadable|in use|Could not start video/i.test(s)) return 'A câmera está em uso por outro programa. Feche-o e recarregue a página.';
+  if (/fetch|import|network|load/i.test(s)) return 'Não foi possível baixar o rastreamento de mão. Verifique a conexão com a internet.';
+  if (/timeout/i.test(s)) return 'A câmera demorou demais para responder.';
+  return 'Ocorreu um erro ao iniciar o rastreamento de mão.';
+}
+
 function pad2(n) { return String(n).padStart(2, '0'); }
 
 function clockString() {
@@ -61,12 +74,20 @@ function boot() {
   const arcade = { lifecycle, input: null };
   window.__arcade = arcade;
 
+  let inputKind = null;
   function startInput(kind) {
+    inputKind = kind;
     startError = null;
     const source = kind === 'mouse' ? createMouseSource(canvas) : createCameraSource();
     input = createHandInput(source);
     arcade.input = input;
     const mine = input;
+    if (kind !== 'mouse') {
+      // An unanswered permission prompt or a stalled download never settles: give up and offer the mouse.
+      window.setTimeout(() => {
+        if (input === mine && mine.status() === 'loading') startError = 'timeout';
+      }, LOAD_TIMEOUT_MS);
+    }
     Promise.resolve()
       .then(() => mine.start())
       .catch((err) => {
@@ -93,6 +114,7 @@ function boot() {
 
   window.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape' && lifecycle.current()) lifecycle.close();
+    if ((ev.key === 'm' || ev.key === 'M') && inputKind !== 'mouse') switchToMouse();
   });
 
   // Real-mouse support for the error dialog.
@@ -109,10 +131,14 @@ function boot() {
     if (inMouseButton(toCanvas(ev))) switchToMouse();
   });
 
+  let loggedError = null;
   function errorText() {
-    if (startError) return startError;
-    if (input && input.status() === 'error') return input.error() || 'Erro desconhecido.';
-    return null;
+    let raw = null;
+    if (startError) raw = startError;
+    else if (input && input.status() === 'error') raw = input.error() || 'unknown';
+    if (raw === null) return null;
+    if (raw !== loggedError) { loggedError = raw; console.warn('[hand-arcade] hand tracking error:', raw); }
+    return friendlyError(raw);
   }
 
   function drawError(text) {
@@ -146,8 +172,22 @@ function boot() {
     const dt = Math.min((ts - last) / 1000, 0.05);
     last = ts;
 
+    try {
+      step(t, dt);
+    } catch (e) {
+      // A crashing game must not freeze the whole room: close it and keep the loop alive.
+      console.error('[hand-arcade] frame error:', e);
+      try { lifecycle.close(); } catch (e2) { /* ignore */ }
+    } finally {
+      window.requestAnimationFrame(frame);
+    }
+  }
+
+  let audioTried = false;
+  function step(t, dt) {
     const err = errorText();
     const status = input.status();
+    if (status === 'ready' && !audioTried) { audioTried = true; sfx.unlock(); }
     const hand = input.read(t);
     const wasOpen = !!lifecycle.current();
 
@@ -175,7 +215,6 @@ function boot() {
       }
       cursor.draw(g, hand);
     }
-    window.requestAnimationFrame(frame);
   }
   window.requestAnimationFrame(frame);
 }

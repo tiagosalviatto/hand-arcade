@@ -324,3 +324,62 @@ Visual reference: `proposta/mock/desktop.js` (`frame(g, t)`), approved as is. Se
 - Ghost layer: a gap shorter than 0.15 s without observation is a dropped camera frame, not a reconnection, and does not show the outline.
 - `desktop.update(dt, hand, tracking?)`, `createDesktop({ ..., ghost? })` returns `{ update, draw, enter, hovered, opening }`; `createCursor({ fx }?)` returns `{ update(dt, hand, tracking, hot), draw(g, hand) }`.
 - After an auto-pause the shell hides the `poseHeld` accumulated during the pause from the game, and calls `fx.clear()` whenever a game opens or closes.
+
+---
+
+# Contracts v3 — UX revamp, stage 2 (the three games)
+
+Everything above still holds. Game RULES (SPEC.md: phases, scoring, timings, `state` shape, TUNING names,
+required tests) do not change, except the slicing input in section 11. What changes is how the games look and feel.
+
+## v3 file ownership
+
+| Path | Owner |
+|---|---|
+| `CONTRACTS.md`, `SPEC.md`, `src/core/*`, `src/ui/*`, `src/fx/*`, `src/art/*`, `src/main.js`, `tests/helpers.mjs`, every test not listed below | Orchestrator (frozen for agents) |
+| `src/games/rps.js`, `src/games/rps/*.js` (optional helpers), `tests/rps.test.mjs` | Game: RPS v2 |
+| `src/games/duel.js`, `src/games/duel/*.js`, `tests/duel.test.mjs` | Game: Duel v2 |
+| `src/games/slice.js`, `src/games/slice/*.js`, `tests/slice.test.mjs` | Game: Slicing v2 |
+
+Visual reference, APPROVED by the user: `proposta/mock/rps.js`, `proposta/mock/duel.js`, `proposta/mock/slice.js`
+(`frame(g, t)` is a scripted timeline of the target look). Port the look into real state-driven code. Never import
+`proposta/` from `src/`, never edit it. No new sounds or sprites in shared files: use the existing `SOUNDS`
+(26 names in `src/art/sfx.js`) and draw any new art with canvas calls inside your own files.
+
+## 11. HandState v3: fingertip blade
+
+```js
+hand.point           // primary hand; also on every hands[i].point
+  = { active, x, y, vx, vy, speed }
+```
+
+- `active`: index finger extended (middle finger optional) with ring and pinky curled. Survives 0.15 s of unreadable frames.
+- `x, y`: the blade position, normalized like `hand.x/y` (may slightly leave 0..1): the index fingertip, or the midpoint of
+  index and middle tips when both are out. It sits on the fingertip of the drawn hand outline. Smoothed; `speed` in units/s.
+- Sources without landmarks (mouse; `makeHand()` in tests): `active` is true whenever the hand is present and
+  the blade is the hand position itself.
+
+**Slicing rule change (replaces "for every tracked hand ... when its speed >= 1.2" in SPEC.md section 3):** a hand cuts only
+while `hands[i].point.active`; the tested segment runs between successive `point.x/y` positions of that hand (keyed by hand
+`id`), and the speed that must reach `TUNING.sliceSpeed` is `point.speed`. A hand that is not pointing (open palm, fist)
+never cuts, however fast. The segment chain of a hand is broken whenever its `point.active` turns off. The blade trail
+is drawn at the blade position. The game must teach the gesture on screen (short Portuguese hint + the hand outline with
+index/middle highlighted) and show clearly whether the blade is armed.
+
+## 12. What games get in v2/v3 (`ctx`)
+
+- `ctx.fx` — the shared FX engine (section 8). The shell already calls `fx.update`, wraps the game draw in
+  `fx.begin/end` (screen shake) and draws particles/rings/float texts after the game's `draw`, then flashes. Games only
+  CALL `burst / ring / flash / shake / hitStop / floatText`. Positions are canvas px. In tests `ctx.fx` is `fakeFx()` (records calls).
+  During a hit-stop the shell passes `dt = 0` to `update`: handle `dt === 0` without dividing by it.
+- `ctx.ghost = { draw: drawHandGhost(g, pts, opts), poseHand(pose, t), placeHand(points, cx, cy, size, opts), layer }`.
+  `layer` is the shell's live outline layer (null in tests: always guard). A game that draws the player's hand itself
+  may call `layer.setMode('off')` in `start()` and MUST restore `layer.setMode('auto')` in `stop()`.
+  To draw the player's real hand in a panel: take `hand.landmarks` (21 points, see section 7), fit them into the panel
+  keeping proportions (x offsets times `hand.aspect`), and call `ctx.ghost.draw`. When `hand.landmarks` is null use
+  `ctx.ghost.poseHand(hand.pose)` + `placeHand`.
+- The shell auto-pauses the game when the hand is lost (no `update` calls); games need no pause logic.
+- All motion derives from accumulated `dt` inside the game (no clock). Easing/springs: import `ease`, `spring` from `src/fx/fx.js`.
+- Reduced motion is handled inside `fx`; game-drawn full-screen flashes must go through `fx.flash` so the cap applies.
+- 60 fps: no per-frame allocation in hot loops where avoidable; cache gradients/offscreen art; no `shadowBlur` on large shapes.
+- Everything must run against `fakeG()` (never read properties back from `g`; it returns functions for unknown props).

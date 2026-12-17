@@ -5,6 +5,8 @@
 // canvas used for compositing is created lazily inside drawHandGhost, only when the platform
 // has one; otherwise (Node, fakeG) the outline is drawn directly and nothing ever throws.
 
+import { OUTLINE_SCALE } from '../core/handstate.js';
+
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
 /* ------------------------------------------------------------------ */
@@ -14,7 +16,7 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 // Size of the outline: S = H * GHOST_SCALE canvas pixels per landmark unit (a landmark unit is the
 // full height of the camera box). 0.85 puts a typical webcam hand at about 260 px on a 720 px
 // canvas, the size the approved prototype uses (SIZE = 270).
-export const GHOST_SCALE = 0.85;
+export const GHOST_SCALE = OUTLINE_SCALE;
 
 // Exponential smoothing time constant of the 21 points, in seconds. Snappy: the outline trails the
 // raw landmarks by about this much, enough to hide the 30 fps camera steps and landmark jitter.

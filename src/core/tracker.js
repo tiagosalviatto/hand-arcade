@@ -1,6 +1,6 @@
 // Hand tracker: turns raw MediaPipe landmarks into smoothed, debounced HandState frames.
 // Pure logic, no DOM, no clock. See CONTRACTS.md section 2.
-import { emptyHand } from './handstate.js';
+import { emptyHand, OUTLINE_SCALE, CANVAS_ASPECT } from './handstate.js';
 
 // Every threshold lives here. createTracker(opts) can override any key per instance;
 // changing TUNING at runtime affects trackers created without that override.
@@ -29,6 +29,14 @@ export const TUNING = {
   // filter reset to the raw position, velocity 0.
   maxGap: 0.25,
   jumpReset: 0.3,     // normalized; a hand that dropped out and returns farther than this restarts with velocity 0
+
+  // Fingertip blade (`point`): a finger counts as extended when its tip is this many times farther
+  // from the wrist than its middle joint; curled when below pointCurl. In between keeps the last answer.
+  pointExtend: 1.25,
+  pointCurl: 1.1,
+  // Seconds `point.active` survives after the last frame that showed the pointing shape
+  // (motion blur in a fast swipe makes single frames unreadable).
+  pointGrace: 0.15,
 
   // Hands tracked at once.
   maxHands: 2,
@@ -123,6 +131,9 @@ function newSlot(id) {
   return {
     id,            // stable for as long as this hand stays tracked
     held: false,   // the previous update had no observation for this hand
+    ptx: newFilter(), pty: newFilter(),
+    point: { active: false, x: 0.5, y: 0.5, vx: 0, vy: 0, speed: 0 },
+    pointSeenT: -Infinity, ext: [false, false, false, false],
     landmarks: null, // latest mapped landmarks (kept while held); null when the source has none
     seen: false,
     handedness: '',
@@ -135,7 +146,60 @@ function newSlot(id) {
   };
 }
 
-function observe(s, t, raw, P) {
+const FINGER_TIP = [8, 12, 16, 20];
+const FINGER_PIP = [6, 10, 14, 18];
+
+// Fingertip blade: index extended (middle optional) with ring and pinky curled. The blade is the index
+// tip, or the midpoint of index and middle tips when both are out. Position follows the outline's
+// placement rule, so the blade sits on the drawn fingertip.
+function observePoint(s, t, raw, P, aspect, fresh, gap) {
+  const p = s.point;
+  const lm = s.landmarks;
+  if (!lm) {
+    // No landmarks (mouse): the whole hand is the blade.
+    p.active = true; p.x = s.x; p.y = s.y; p.vx = s.vx; p.vy = s.vy; p.speed = Math.hypot(s.vx, s.vy);
+    return;
+  }
+  const w = lm[0];
+  for (let f = 0; f < 4; f++) {
+    const tip = lm[FINGER_TIP[f]];
+    const pip = lm[FINGER_PIP[f]];
+    const dt = Math.hypot((tip.x - w.x) * aspect, tip.y - w.y);
+    const dp = Math.hypot((pip.x - w.x) * aspect, pip.y - w.y);
+    const r = dp > 1e-6 ? dt / dp : 0;
+    if (r >= P.pointExtend) s.ext[f] = true;
+    else if (r <= P.pointCurl) s.ext[f] = false;
+  }
+  if (s.ext[0] && !s.ext[2] && !s.ext[3]) s.pointSeenT = t;
+  p.active = t - s.pointSeenT <= P.pointGrace + EPS;
+
+  let cx = 0;
+  let cy = 0;
+  for (const i of PALM_POINTS) { cx += lm[i].x; cy += lm[i].y; }
+  cx /= PALM_POINTS.length;
+  cy /= PALM_POINTS.length;
+  let tx = lm[8].x;
+  let ty = lm[8].y;
+  if (s.ext[1]) { tx = (tx + lm[12].x) / 2; ty = (ty + lm[12].y) / 2; }
+  const rx = raw.x + (tx - cx) * aspect * OUTLINE_SCALE / CANVAS_ASPECT;
+  const ry = raw.y + (ty - cy) * OUTLINE_SCALE;
+  if (fresh) {
+    s.ptx = newFilter();
+    s.pty = newFilter();
+    p.x = filterStep(s.ptx, rx, 1, P);
+    p.y = filterStep(s.pty, ry, 1, P);
+    p.vx = 0; p.vy = 0;
+  } else if (gap > 0) {
+    const nx = filterStep(s.ptx, rx, gap, P);
+    const ny = filterStep(s.pty, ry, gap, P);
+    p.vx = (nx - p.x) / gap;
+    p.vy = (ny - p.y) / gap;
+    p.x = nx; p.y = ny;
+  }
+  p.speed = Math.hypot(p.vx, p.vy);
+}
+
+function observe(s, t, raw, P, aspect) {
   const g = mapGesture(raw.gesture);
   const gap = t - s.lastT;
   // A hand that dropped out and comes back somewhere else is not a swipe: restart its motion
@@ -170,6 +234,7 @@ function observe(s, t, raw, P) {
   s.lastSeenT = t;
   s.landmarks = Array.isArray(raw.landmarks) && raw.landmarks.length >= 21 ? raw.landmarks : null;
   if (raw.handedness) s.handedness = raw.handedness;
+  observePoint(s, t, raw, P, aspect, fresh, gap);
 
   // Pinch with hysteresis.
   const d = raw.pinchDist;
@@ -204,6 +269,9 @@ function hold(s) {
   s.vy = 0;
   s.pinchStart = false;
   s.pinchEnd = false;
+  s.point.vx = 0;
+  s.point.vy = 0;
+  s.point.speed = 0;
 }
 
 function slotView(s) {
@@ -212,6 +280,7 @@ function slotView(s) {
     x: s.x, y: s.y, vx: s.vx, vy: s.vy, speed: Math.hypot(s.vx, s.vy),
     pinch: s.pinch, pose: s.pose, handedness: s.handedness,
     held: s.held, landmarks: s.landmarks,
+    point: { ...s.point },
   };
 }
 
@@ -276,7 +345,7 @@ export function createTracker(opts) {
       const assign = match(raws);
       const observed = new Set();
       raws.forEach((r, i) => {
-        observe(assign[i], t, r, P);
+        observe(assign[i], t, r, P, aspect);
         observed.add(assign[i]);
       });
       for (const s of slots) if (!observed.has(s)) hold(s);
@@ -312,6 +381,7 @@ export function createTracker(opts) {
         held: v.held,
         aspect,
         landmarks: v.landmarks,
+        point: v.point,
         hands,
       };
     },

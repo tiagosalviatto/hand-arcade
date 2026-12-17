@@ -806,3 +806,53 @@ test('the mouse source gives a v2 state without landmarks', async () => {
   assert.equal(s.aspect, 4 / 3);
   input.stop();
 });
+
+// ---- fingertip blade (`point`), CONTRACTS.md section 11 ----
+{
+  const { createTracker: mk } = await import('../src/core/tracker.js');
+  // A hand in mapped landmark units: wrist at the bottom, fingers pointing up. `ext` = extended fingers [index, middle, ring, pinky].
+  const shape = (cx, cy, ext) => {
+    const lm = Array.from({ length: 21 }, () => ({ x: cx, y: cy + 0.1 }));
+    lm[0] = { x: cx, y: cy + 0.12 };
+    const cols = [-0.03, -0.01, 0.01, 0.03];
+    [5, 9, 13, 17].forEach((mcp, f) => {
+      const x = cx + cols[f];
+      lm[mcp] = { x, y: cy };
+      lm[mcp + 1] = { x, y: cy - 0.04 };                       // pip
+      lm[mcp + 2] = { x, y: ext[f] ? cy - 0.07 : cy - 0.02 };  // dip
+      lm[mcp + 3] = { x, y: ext[f] ? cy - 0.10 : cy + 0.01 };  // tip
+    });
+    return lm;
+  };
+  const raw = (x, y, ext) => ({ x, y, pinchDist: 1, gesture: 'None', handedness: 'Right', landmarks: shape(x, y, ext) });
+
+  test('point: index out with ring and pinky curled is active, on the fingertip', () => {
+    const tr = mk();
+    const h = tr.update({ t: 0, hands: [raw(0.5, 0.5, [true, false, false, false])] });
+    assert.equal(h.point.active, true);
+    assert.ok(h.point.y < h.y - 0.05, 'the blade is above the palm, at the fingertip');
+    assert.equal(h.hands[0].point.active, true);
+  });
+
+  test('point: index + middle is active; open palm and fist are not', () => {
+    assert.equal(mk().update({ t: 0, hands: [raw(0.5, 0.5, [true, true, false, false])] }).point.active, true);
+    assert.equal(mk().update({ t: 0, hands: [raw(0.5, 0.5, [true, true, true, true])] }).point.active, false);
+    assert.equal(mk().update({ t: 0, hands: [raw(0.5, 0.5, [false, false, false, false])] }).point.active, false);
+  });
+
+  test('point: survives pointGrace after the shape is lost, then turns off', () => {
+    const tr = mk();
+    tr.update({ t: 0, hands: [raw(0.5, 0.5, [true, false, false, false])] });
+    assert.equal(tr.update({ t: 0.1, hands: [raw(0.5, 0.5, [true, true, true, true])] }).point.active, true);
+    assert.equal(tr.update({ t: 0.3, hands: [raw(0.5, 0.5, [true, true, true, true])] }).point.active, false);
+  });
+
+  test('point: a moving fingertip reports speed; without landmarks the hand itself is the blade', () => {
+    const tr = mk();
+    let h;
+    for (let i = 0; i <= 10; i++) h = tr.update({ t: i / 30, hands: [raw(0.2 + i * 0.05, 0.5, [true, false, false, false])] });
+    assert.ok(h.point.speed > 0.8, `speed ${h.point.speed}`);
+    const m = mk().update({ t: 0, hands: [{ x: 0.3, y: 0.4, pinchDist: 1, gesture: 'None', handedness: '' }] });
+    assert.deepEqual([m.point.active, m.point.x, m.point.y], [true, 0.3, 0.4]);
+  });
+}

@@ -14,6 +14,7 @@ const EXPECTED_SPRITES = [
 const EXPECTED_SOUNDS = [
   'click', 'open', 'close', 'countdown', 'go', 'win', 'lose', 'draw',
   'slice', 'combo', 'miss', 'memo', 'strike', 'gameover', 'block', 'blast', 'hit', 'hurt', 'heal', 'charge',
+  'hover', 'detect', 'lost', 'resume', 'whoosh', 'pop',
 ];
 
 function balanced(g) {
@@ -27,7 +28,7 @@ test('SPRITES is exactly the contract list, no duplicates', () => {
 });
 
 test('SOUNDS is exactly the contract list, no duplicates', () => {
-  assert.equal(EXPECTED_SOUNDS.length, 20);
+  assert.equal(EXPECTED_SOUNDS.length, 26);
   assert.equal(new Set(SOUNDS).size, SOUNDS.length);
   assert.deepEqual([...SOUNDS].sort(), [...EXPECTED_SOUNDS].sort());
 });

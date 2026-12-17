@@ -4,6 +4,7 @@
 export const SOUNDS = [
   'click', 'open', 'close', 'countdown', 'go', 'win', 'lose', 'draw',
   'slice', 'combo', 'miss', 'memo', 'strike', 'gameover', 'block', 'blast', 'hit', 'hurt', 'heal', 'charge',
+  'hover', 'detect', 'lost', 'resume', 'whoosh', 'pop',
 ];
 
 const MASTER_GAIN = 0.25;
@@ -80,6 +81,27 @@ const RECIPES = {
   charge: (h) => {
     h.tone('sawtooth', 150, 900, 0, 0.5, 0.35);
     h.tone('square', 75, 450, 0, 0.5, 0.2);
+  },
+  // Shell sounds. `hover` fires often, so it is a tiny, very quiet tick.
+  hover: (h) => h.tone('sine', 1500, 1700, 0, 0.025, 0.07),
+  detect: (h) => {
+    h.tone('triangle', 660, 660, 0, 0.08, 0.4);
+    h.tone('triangle', 990, 990, 0.08, 0.12, 0.4);
+  },
+  lost: (h) => {
+    h.tone('triangle', 520, 480, 0, 0.09, 0.4);
+    h.tone('triangle', 330, 300, 0.09, 0.16, 0.4);
+  },
+  resume: (h) => {
+    [440, 587, 880].forEach((f, i) => h.tone('triangle', f, f, i * 0.07, i === 2 ? 0.13 : 0.07, 0.4));
+  },
+  whoosh: (h) => {
+    h.noise('bandpass', 400, 3000, 0, 0.22, 0.35);
+    h.tone('sine', 300, 900, 0, 0.18, 0.08);
+  },
+  pop: (h) => {
+    h.tone('sine', 900, 300, 0, 0.07, 0.5);
+    h.noise('highpass', 2500, 4000, 0, 0.03, 0.15);
   },
 };
 

@@ -641,3 +641,168 @@ test('camera.js and mouse.js import in Node without touching browser globals', a
   src.stop(); // safe without start
   await assert.rejects(src.start(), 'start fails cleanly where there is no camera API');
 });
+
+// ---- HandState v2: landmarks, held, aspect (CONTRACTS.md section 7) ----
+
+test('reduceLandmarks maps all 21 landmarks like x/y: mirrored, boxMargin stretched', () => {
+  const m = TUNING.boxMargin;
+  const span = 1 - 2 * m;
+  const lm = makeLandmarks({ px: 0.3, py: 0.4 });
+  const r = reduceLandmarks(lm, 'Open_Palm', 'Left');
+  assert.equal(r.landmarks.length, 21);
+  for (let i = 0; i < 21; i++) {
+    near(r.landmarks[i].x, ((1 - lm[i].x) - m) / span, 1e-12, `lx${i}`);
+    near(r.landmarks[i].y, (lm[i].y - m) / span, 1e-12, `ly${i}`);
+    assert.deepEqual(Object.keys(r.landmarks[i]).sort(), ['x', 'y'], 'plain {x, y} points');
+  }
+  // the palm centre of the mapped landmarks is exactly the (unclamped) x/y
+  const c = [0, 5, 9, 13, 17].reduce((a, i) => ({ x: a.x + r.landmarks[i].x / 5, y: a.y + r.landmarks[i].y / 5 }), { x: 0, y: 0 });
+  near(c.x, r.x, 1e-12);
+  near(c.y, r.y, 1e-12);
+});
+
+test('reduceLandmarks landmarks are NOT clamped to 0..1 (x/y still are)', () => {
+  const m = TUNING.boxMargin;
+  const span = 1 - 2 * m;
+  const lm = makeLandmarks({ px: 0.97, py: 0.02 });
+  const r = reduceLandmarks(lm, 'None', 'Right');
+  assert.equal(r.x, 0);   // mirrored 0.03 < margin -> clamped
+  assert.equal(r.y, 0);
+  assert.ok(r.landmarks[0].x < 0, 'landmark x below 0');
+  assert.ok(r.landmarks.some((p) => p.y < 0), 'landmark y below 0');
+  near(r.landmarks[9].y, (0.02 - 0.1 - m) / span, 1e-12);
+  const far = reduceLandmarks(makeLandmarks({ px: 0.02, py: 0.99, d: 0.05 }), 'None', 'Right');
+  assert.ok(far.landmarks.some((p) => p.x > 1) && far.landmarks.some((p) => p.y > 1));
+});
+
+test('reduceLandmarks landmarks are not smoothed (raw mapping every frame)', () => {
+  const t = createTracker();
+  const r1 = reduceLandmarks(makeLandmarks({ px: 0.4, py: 0.5 }), 'None', 'Right');
+  const r2 = reduceLandmarks(makeLandmarks({ px: 0.5, py: 0.5 }), 'None', 'Right');
+  t.update(frame(0, r1));
+  const s = t.update(frame(DT, r2));
+  for (let i = 0; i < 21; i++) {
+    near(s.landmarks[i].x, r2.landmarks[i].x, 1e-12, `lx${i}`);
+    near(s.landmarks[i].y, r2.landmarks[i].y, 1e-12, `ly${i}`);
+  }
+  assert.ok(Math.abs(s.x - r2.x) > 1e-6, 'x itself is smoothed, the landmarks are not');
+});
+
+test('tracker exposes landmarks, held and aspect on the state and on each hand', () => {
+  const t = createTracker();
+  const a = reduceLandmarks(makeLandmarks({ px: 0.4, py: 0.5 }), 'None', 'Right');
+  const b = reduceLandmarks(makeLandmarks({ px: 0.6, py: 0.5 }), 'None', 'Left');
+  const s = t.update({ t: 0, hands: [a, b], aspect: 16 / 9 });
+  assert.equal(s.held, false);
+  assert.equal(s.aspect, 16 / 9);
+  assert.equal(s.landmarks, a.landmarks);
+  assert.equal(s.hands.length, 2);
+  assert.equal(s.hands[0].landmarks, a.landmarks);
+  assert.equal(s.hands[1].landmarks, b.landmarks);
+  assert.equal(s.hands[0].held, false);
+  assert.equal(s.hands[1].held, false);
+});
+
+test('a hand without landmarks (mouse-like raw hand) reports landmarks null', () => {
+  const t = createTracker();
+  const s = t.update(frame(0, raw(0.5, 0.5)));
+  assert.equal(s.landmarks, null);
+  assert.equal(s.hands[0].landmarks, null);
+  assert.equal(s.held, false);
+});
+
+test('held: the last landmarks are kept while inside lostGrace, then the hand is gone', () => {
+  const t = createTracker();
+  const a = reduceLandmarks(makeLandmarks({ px: 0.4, py: 0.5 }), 'None', 'Right');
+  t.update(frame(0, a));
+  const s = t.update(frame(0.1));
+  assert.equal(s.present, true);
+  assert.equal(s.held, true);
+  assert.equal(s.hands[0].held, true);
+  assert.equal(s.landmarks, a.landmarks);
+  assert.equal(s.hands[0].landmarks, a.landmarks);
+  const back = t.update(frame(0.15, a));
+  assert.equal(back.held, false);
+  t.update(frame(0.2));
+  const gone = t.update(frame(0.2 + TUNING.lostGrace + 0.05));
+  assert.equal(gone.present, false);
+  assert.equal(gone.held, false);
+  assert.equal(gone.landmarks, null);
+});
+
+test('only the primary hand being held sets the top-level held', () => {
+  const t = createTracker();
+  const a = reduceLandmarks(makeLandmarks({ px: 0.4, py: 0.5 }), 'None', 'Right');
+  const b = reduceLandmarks(makeLandmarks({ px: 0.6, py: 0.5 }), 'None', 'Left');
+  t.update({ t: 0, hands: [a, b] });
+  const s = t.update({ t: 0.1, hands: [b] });
+  assert.equal(s.hands[0].held, true);
+  assert.equal(s.held, true);
+  assert.equal(s.hands[1].held, false);
+  assert.equal(s.landmarks, a.landmarks, 'the primary keeps its own landmarks');
+});
+
+test('aspect defaults to 4/3, passes through, and is remembered from the last frame that had it', () => {
+  const t = createTracker();
+  assert.equal(t.update(frame(0, raw(0.5, 0.5))).aspect, 4 / 3);
+  assert.equal(t.update({ t: DT, hands: [raw(0.5, 0.5)], aspect: 1.5 }).aspect, 1.5);
+  assert.equal(t.update(frame(2 * DT, raw(0.5, 0.5))).aspect, 1.5, 'frame without aspect: remembered');
+  assert.equal(t.update(frame(3 * DT)).aspect, 1.5, 'held frame: remembered');
+  assert.equal(t.update({ t: 5, hands: [], aspect: 1.0 }).aspect, 1.0, 'empty (lost) state still carries it');
+  assert.equal(t.update({ t: 5.1, hands: [raw(0.5, 0.5)], aspect: 0 }).aspect, 1.0, 'a bad aspect is ignored');
+  assert.equal(t.update({ t: 5.2, hands: [raw(0.5, 0.5)], aspect: NaN }).aspect, 1.0);
+  t.reset();
+  assert.equal(t.update(frame(6, raw(0.5, 0.5))).aspect, 4 / 3, 'reset forgets it');
+});
+
+test('createHandInput repeat path keeps landmarks, held and aspect', async () => {
+  const lm = reduceLandmarks(makeLandmarks({ px: 0.4, py: 0.5 }), 'Open_Palm', 'Right');
+  const input = createHandInput(createReplaySource([{ t: 0, hands: [lm], aspect: 16 / 9 }]));
+  await input.start();
+  const first = input.read(0);
+  assert.equal(first.landmarks, lm.landmarks);
+  assert.equal(first.aspect, 16 / 9);
+  const again = input.read(0.05); // no new frame: repeated state
+  assert.equal(again.landmarks, lm.landmarks);
+  assert.equal(again.aspect, 16 / 9);
+  assert.equal(again.held, false);
+  assert.equal(again.hands[0].landmarks, lm.landmarks);
+  assert.equal(again.hands[0].held, false);
+  // past lostGrace with no frames: the tracker retires the hand, aspect is still remembered
+  const gone = input.read(1);
+  assert.equal(gone.present, false);
+  assert.equal(gone.landmarks, null);
+  assert.equal(gone.aspect, 16 / 9);
+});
+
+test('createHandInput: held frames from the source surface as held with the last landmarks', async () => {
+  const lm = reduceLandmarks(makeLandmarks({ px: 0.4, py: 0.5 }), 'None', 'Right');
+  const frames = [
+    { t: 0, hands: [lm], aspect: 4 / 3 },
+    { t: 0.1, hands: [], aspect: 4 / 3 },
+  ];
+  const input = createHandInput(createReplaySource(frames));
+  await input.start();
+  input.read(0);
+  const s = input.read(0.1);
+  assert.equal(s.present, true);
+  assert.equal(s.held, true);
+  assert.equal(s.landmarks, lm.landmarks);
+  const rep = input.read(0.12); // repeated
+  assert.equal(rep.held, true);
+  assert.equal(rep.landmarks, lm.landmarks);
+});
+
+test('the mouse source gives a v2 state without landmarks', async () => {
+  const { target, t } = fakeEnv();
+  const input = createHandInput(createMouseSource(target));
+  await input.start();
+  t.fire('pointermove', { clientX: 300, clientY: 150, buttons: 0 });
+  let s;
+  for (let i = 0; i < 3; i++) s = input.read(i * DT);
+  assert.equal(s.present, true);
+  assert.equal(s.landmarks, null);
+  assert.equal(s.held, false);
+  assert.equal(s.aspect, 4 / 3);
+  input.stop();
+});

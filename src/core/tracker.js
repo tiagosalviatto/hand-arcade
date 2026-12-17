@@ -62,7 +62,12 @@ function clamp01(v) {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
+// Aspect (width / height) assumed for the source image until a frame reports its own.
+export const DEFAULT_ASPECT = 4 / 3;
+
 // landmarks: 21 x {x,y,z} in un-mirrored image coords. Returns a RawHand.
+// `landmarks` on the result: the 21 points mapped like x/y (mirrored, boxMargin stretched) but
+// neither clamped nor smoothed, so the outline keeps its true shape near the frame edges.
 export function reduceLandmarks(landmarks, gestureName, handedness) {
   let sx = 0;
   let sy = 0;
@@ -79,7 +84,11 @@ export function reduceLandmarks(landmarks, gestureName, handedness) {
   const y = clamp01((rawY - m) / span);
   const size = dist2d(landmarks[0], landmarks[9]);
   const pinchDist = size > 1e-6 ? dist2d(landmarks[4], landmarks[8]) / size : 1;
-  return { x, y, pinchDist, gesture: gestureName ?? 'None', handedness: handedness || '' };
+  const mapped = new Array(landmarks.length);
+  for (let i = 0; i < landmarks.length; i++) {
+    mapped[i] = { x: ((1 - landmarks[i].x) - m) / span, y: (landmarks[i].y - m) / span };
+  }
+  return { x, y, pinchDist, gesture: gestureName ?? 'None', handedness: handedness || '', landmarks: mapped };
 }
 
 // ---- One Euro filter ----
@@ -114,6 +123,7 @@ function newSlot(id) {
   return {
     id,            // stable for as long as this hand stays tracked
     held: false,   // the previous update had no observation for this hand
+    landmarks: null, // latest mapped landmarks (kept while held); null when the source has none
     seen: false,
     handedness: '',
     fx: newFilter(), fy: newFilter(),
@@ -158,6 +168,7 @@ function observe(s, t, raw, P) {
   const advance = fresh ? 0 : Math.max(0, gap);
   s.seen = true;
   s.lastSeenT = t;
+  s.landmarks = Array.isArray(raw.landmarks) && raw.landmarks.length >= 21 ? raw.landmarks : null;
   if (raw.handedness) s.handedness = raw.handedness;
 
   // Pinch with hysteresis.
@@ -200,6 +211,7 @@ function slotView(s) {
     id: s.id,
     x: s.x, y: s.y, vx: s.vx, vy: s.vy, speed: Math.hypot(s.vx, s.vy),
     pinch: s.pinch, pose: s.pose, handedness: s.handedness,
+    held: s.held, landmarks: s.landmarks,
   };
 }
 
@@ -208,6 +220,7 @@ export function createTracker(opts) {
   let slots = [];
   let lastPrimary = null;
   let nextId = 1;
+  let aspect = DEFAULT_ASPECT; // last aspect reported by a frame
 
   function validHand(h) {
     return h && Number.isFinite(h.x) && Number.isFinite(h.y);
@@ -248,6 +261,7 @@ export function createTracker(opts) {
   return {
     update(rawFrame) {
       const t = rawFrame.t;
+      if (Number.isFinite(rawFrame.aspect) && rawFrame.aspect > 0) aspect = rawFrame.aspect;
       const raws = (rawFrame.hands || []).filter(validHand).slice(0, P.maxHands);
 
       // Retire hands that have been gone longer than the grace period.
@@ -279,6 +293,7 @@ export function createTracker(opts) {
       if (!primary) {
         const e = emptyHand();
         e.t = t;
+        e.aspect = aspect;
         e.pinchEnd = primaryEndedPinch;
         return e;
       }
@@ -294,12 +309,16 @@ export function createTracker(opts) {
         pinchDist: primary.pinchDist,
         pose: v.pose,
         poseHeld: primary.poseHeld,
+        held: v.held,
+        aspect,
+        landmarks: v.landmarks,
         hands,
       };
     },
     reset() {
       slots = [];
       lastPrimary = null;
+      aspect = DEFAULT_ASPECT;
     },
   };
 }

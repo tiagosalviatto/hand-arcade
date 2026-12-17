@@ -86,7 +86,11 @@ export function createCameraSource(opts = {}) {
           handednesses[i]?.[0]?.categoryName,
         ));
       }
-      return { t: tSec, hands };
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      const frame = { t: tSec, hands };
+      if (vw > 0 && vh > 0) frame.aspect = vw / vh;
+      return frame;
     },
   };
 }

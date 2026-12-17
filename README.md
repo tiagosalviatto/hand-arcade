@@ -11,6 +11,7 @@
 ![MediaPipe](https://img.shields.io/badge/MediaPipe-Gesture_Recognizer-0097a7)
 ![testes](https://img.shields.io/badge/testes-node_test-3c873a)
 ![Canvas 2D](https://img.shields.io/badge/Canvas-2D_1280x720-555555)
+[![licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue)](LICENSE)
 
 [Jogar](#jogar-agora) · [Os jogos](#os-jogos) · [Controles](#controles-gerais) · [Como funciona](#como-funciona) · [Rodar localmente](#rodar-localmente) · [Estrutura](#estrutura-do-projeto)
 
@@ -204,7 +205,7 @@ SPEC.md               regras dos jogos
 - a melhor pontuação do Corte de Custos vale apenas para a sessão;
 - o reconhecimento depende de luz e do enquadramento da mão; o contorno e a janela da câmera existem para ajudar a ajustar isso.
 
-**Próximos passos naturais:** testar o duelo com mais gente e ajustar o `TUNING`; melhorar a leitura do joinha; escolher uma licença.
+**Próximos passos naturais:** testar o duelo com mais gente e ajustar o `TUNING`; melhorar a leitura do joinha.
 
 ## Créditos
 
@@ -214,4 +215,6 @@ SPEC.md               regras dos jogos
 
 ## Licença
 
-Ainda não há licença escolhida para este repositório. Sem uma licença, o código fica com todos os direitos reservados, mesmo estando público.
+[MIT](LICENSE). Use, modifique e redistribua à vontade, mantendo o aviso de copyright.
+
+O MediaPipe, baixado de CDN em tempo de execução, tem licença própria (Apache 2.0) e não faz parte deste repositório.

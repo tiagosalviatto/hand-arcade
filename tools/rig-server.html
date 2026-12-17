@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Servidor Sombrio: preview do rig</title>
+<style>
+  body { margin: 0; padding: 16px; background: #008080; font: 14px Tahoma, Arial, sans-serif; color: #fff; }
+  h1, h2 { margin: 12px 0 8px; font-weight: bold; }
+  .grid { display: flex; flex-wrap: wrap; gap: 10px; }
+  .cell { background: #006868; border: 2px solid #004848; padding: 6px; text-align: center; }
+  .cell canvas { display: block; background: #0a6e6e; }
+  .name { margin-top: 4px; font-family: monospace; font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>Servidor Sombrio (drawServer)</h1>
+<h2>Expressoes</h2><div id="expr" class="grid"></div>
+<h2>feed (tell do tiro unico)</h2><div id="feed" class="grid"></div>
+<h2>burst (tell da rajada dupla)</h2><div id="burst" class="grid"></div>
+<h2>repair (reparo)</h2><div id="repair" class="grid"></div>
+<h2>squash / rot</h2><div id="squash" class="grid"></div>
+<h2>tint / glow</h2><div id="tint" class="grid"></div>
+<h2>cross-fade (prevExpr, mix)</h2><div id="mix" class="grid"></div>
+<h2>lcd, eyeLook, eyeOpen, sweat, smoke</h2><div id="misc" class="grid"></div>
+
+<script type="module">
+import { drawServer } from '../src/games/spell/rigs/server.js';
+import { EXPRESSIONS } from '../src/games/spell/printer.js';
+
+const W = 230;
+const H = 250;
+const cells = [];
+
+function add(rowId, label, poseFn) {
+  const cell = document.createElement('div');
+  cell.className = 'cell';
+  const cv = document.createElement('canvas');
+  cv.width = W;
+  cv.height = H;
+  const nm = document.createElement('div');
+  nm.className = 'name';
+  nm.textContent = label;
+  cell.append(cv, nm);
+  document.getElementById(rowId).append(cell);
+  cells.push({ g: cv.getContext('2d'), poseFn });
+}
+
+for (const e of EXPRESSIONS) add('expr', e, () => ({ expr: e }));
+for (const f of [0, 0.25, 0.5, 0.75, 1]) add('feed', 'feed ' + f, () => ({ expr: 'focus', feed: f }));
+for (const b of [0, 0.25, 0.5, 0.75, 1]) add('burst', 'burst ' + b, () => ({ expr: 'angry', burst: b }));
+for (const r of [0, 0.25, 0.5, 0.75, 1]) add('repair', 'repair ' + r, () => ({ expr: 'smug', repair: r, glowColor: '#40ff70', glow: 0.5 * r }));
+for (const [sq, rot] of [[0.85, 0], [1, 0], [1.12, 0], [1, 0.06], [0.92, -0.06]]) add('squash', `squash ${sq} rot ${rot}`, () => ({ expr: 'idle', squash: sq, rot }));
+add('tint', 'tint red .25', () => ({ expr: 'angry', tint: { color: '#ff2a10', alpha: 0.25 } }));
+add('tint', 'tint white .6 (hit flash)', () => ({ expr: 'hurt', tint: { color: '#ffffff', alpha: 0.6 } }));
+add('tint', 'glow purple (charge)', () => ({ expr: 'charging', glowColor: '#c070ff', glow: 0.9 }));
+add('tint', 'glow orange (blast) + feed', (t) => ({ expr: 'enraged', glowColor: '#ff8030', glow: 0.8, feed: 0.5 + 0.5 * Math.sin(t * 5) }));
+add('tint', 'glow gold (ward)', () => ({ expr: 'idle', glowColor: '#ffd040', glow: 0.6 }));
+add('mix', 'idle -> enraged', (t) => ({ expr: 'enraged', prevExpr: 'idle', mix: 0.5 + 0.5 * Math.sin(t * 1.5) }));
+add('mix', 'enraged -> defeated', (t) => ({ expr: 'defeated', prevExpr: 'enraged', mix: 0.5 + 0.5 * Math.sin(t * 1.5) }));
+add('mix', 'hurt -> dizzy', (t) => ({ expr: 'dizzy', prevExpr: 'hurt', mix: 0.5 + 0.5 * Math.sin(t * 1.5) }));
+add('mix', 'smug -> panic', (t) => ({ expr: 'panic', prevExpr: 'smug', mix: 0.5 + 0.5 * Math.sin(t * 1.5) }));
+add('misc', 'lcd "TESTE"', () => ({ expr: 'idle', lcd: 'TESTE' }));
+add('misc', 'eyeLook sweeping', (t) => ({ expr: 'focus', eyeLook: { x: Math.sin(t * 1.3), y: Math.cos(t * 0.9) } }));
+add('misc', 'eyeOpen 0.3', () => ({ expr: 'idle', eyeOpen: 0.3 }));
+add('misc', 'sweat 1', () => ({ expr: 'idle', sweat: 1 }));
+add('misc', 'smoke 1', () => ({ expr: 'angry', smoke: 1 }));
+add('misc', 'shake', (t) => ({ expr: 'angry', shakeX: Math.sin(t * 55) * 3, shakeY: Math.cos(t * 47) * 2 }));
+add('misc', 'empty pose {}', () => ({}));
+
+function frame(ms) {
+  const t = ms / 1000;
+  for (const c of cells) {
+    const g = c.g;
+    g.clearRect(0, 0, W, H);
+    const pose = c.poseFn(t);
+    pose.t = t;
+    drawServer(g, W / 2, H / 2 + 6, 170, pose);
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

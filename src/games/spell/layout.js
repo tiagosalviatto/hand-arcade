@@ -33,6 +33,14 @@ export const BROKEN = { x: HX + 235, y: HY + 208 };                    // "shiel
 export const HELP_BTN = { x: 24, y: 14, w: 58, h: 58 };
 export const SKIP_BTN = { x: 1040, y: 616, w: 200, h: 64 };
 
+// Stage select (phase 'select'): one card per villain, hit with a pinch. Title line above them.
+export const SELECT_TITLE = { x: 640, y: 150 };
+export const STAGE_CARDS = [
+  { x: 130, y: 210, w: 320, h: 400 },
+  { x: 480, y: 210, w: 320, h: 400 },
+  { x: 830, y: 210, w: 320, h: 400 },
+];
+
 // HUD.
 export const PLAYER_PANEL = { x: 96, y: 14, w: 410, h: 102 };
 export const PRINTER_PANEL = { x: 760, y: 14, w: 430, h: 102 };       // stops short of the shell's close button

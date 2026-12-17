@@ -3,11 +3,15 @@
 //
 // Everything is animated from accumulated dt (dt === 0, a hit-stop, advances nothing). Cosmetic randomness
 // uses a small generator of our own; ctx.rng() is never touched (the printer's decisions use it).
-import { drawPrinter } from './printer.js';
+import { rigFor } from './rigs/index.js';
+import { VILLAINS, villainAt } from './villains.js';
 import {
   drawBackground, drawVignette, drawPrinterLayer, drawPlayerLayer, drawProjectiles, PLAYER_LV, PRINTER_LV,
+  BURST_COLOR, REPAIR_COLOR,
 } from './scene.js';
-import { drawHud, drawHelpButton, drawTutorial, drawHelp, drawPopups, drawDim } from './hud.js';
+import {
+  drawHud, drawHelpButton, drawTutorial, drawHelp, drawPopups, drawDim, drawStageBanner, drawStageSelect,
+} from './hud.js';
 import { clamp01, lerp, seg, hash, easeOutCubic, easeInOut } from './util.js';
 import {
   W, H, PX, PY, PRINTER_FRONT, MOUTH, HX, HY, HAND_PALM, HAND_TIP, HAND_HIT, heartPos, PRINTER_PIPS,
@@ -21,6 +25,8 @@ export const FX = {
   BLEND_SLOW: 8,        // expression cross-fade speed (1/s) ...
   BLEND_FAST: 18,       // ... for pain and defeat
   LOCK_FADE: 12,        // lock chip fade speed (1/s)
+  SHIELD_UP: 0.045,     // time for the player's shield to reach full size after wardUp
+  REPAIR_FLASH: 0.7,    // green flash of the villain and of the HP bar after a repair
 };
 
 export function createView(ctx, cfg) {
@@ -34,6 +40,32 @@ export function createView(ctx, cfg) {
 
   let S = null;
 
+  // What the snapshot says about the villain of this fight. Every field has a fallback so that a snapshot
+  // from before the stages existed (no villain, no tuning, no stage) still draws the printer.
+  function villainOf(snap) {
+    const v = snap.villain;
+    if (v && typeof v === 'object') return v;
+    if (typeof v === 'string') {
+      for (let i = 0; i < VILLAINS.length; i++) if (VILLAINS[i].id === v) return VILLAINS[i];
+    }
+    return Number.isFinite(snap.stage) ? villainAt(snap.stage) : VILLAINS[0];
+  }
+
+  function bind(snap) {
+    const s = S;
+    const v = villainOf(snap);
+    const tn = snap.tuning && typeof snap.tuning === 'object' ? snap.tuning : T;
+    s.vil = v;
+    s.tun = tn;
+    s.stageIdx = Number.isFinite(snap.stage) ? snap.stage | 0 : 0;
+    s.stageCount = snap.stageCount > 0 ? snap.stageCount | 0 : VILLAINS.length;
+    s.unlocked = Number.isFinite(snap.unlocked) ? snap.unlocked | 0 : 0;
+    const mh = Number.isFinite(snap.printerMaxHp) && snap.printerMaxHp > 0 ? snap.printerMaxHp
+      : Number.isFinite(tn.printerHp) && tn.printerHp > 0 ? tn.printerHp : T.printerHp;
+    s.maxHp = mh;
+    s.introTime = Math.max(0.2, Number.isFinite(tn.introTime) ? tn.introTime : T.introTime);
+  }
+
   function fresh() {
     const hearts = [];
     for (let i = 0; i < T.playerHp; i++) hearts.push({ a: 1, pop: 99, hurt: 99 });
@@ -46,6 +78,20 @@ export function createView(ctx, cfg) {
       hearts, shards: [], popups: [],
       barTarget: T.printerHp, barCur: 0, barGhost: 0, barHold: 0,
       mood: 'calm', moodFlash: 99,
+      // the villain of this fight (see bind)
+      vil: VILLAINS[0], tun: T, stageIdx: 0, stageCount: VILLAINS.length, unlocked: 0, maxHp: T.printerHp,
+      introTime: Math.max(0.2, T.introTime), vkey: null,
+      pRepairT: 99, pBurstT: 99, repairHeal: 0, burst: 0,
+      hudPose: {
+        expr: 'idle', prevExpr: 'idle', mix: 1, squash: 1, shakeX: 0, shakeY: 0, tray: 0, feed: 0,
+        tint: { color: '#ff2a10', alpha: 0, mode: undefined }, glowColor: null, glow: 1, eyeLook: { x: -0.3, y: 0.1 },
+        t: 0, lcd: null, eyeOpen: 1, rot: 0, sweat: 0, smoke: 0, burst: 0, repair: 0,
+      },
+      selPose: {
+        expr: 'idle', prevExpr: 'idle', mix: 1, squash: 1, shakeX: 0, shakeY: 0, tray: 0, feed: 0,
+        tint: { color: '#ff2a10', alpha: 0, mode: undefined }, glowColor: null, glow: 1, eyeLook: { x: 0, y: 0 },
+        t: 0, lcd: null, eyeOpen: 1, rot: 0, sweat: 0, smoke: 0, burst: 0, repair: 0,
+      },
       // printer
       expr: 'idle', prevExpr: 'idle', mix: 1,
       pHurtT: 99, pStunT: 99, pHitLevel: 0, pHitDamage: 0, pBlockT: 99, pBrokenT: 99, pShield: 0,
@@ -59,6 +105,7 @@ export function createView(ctx, cfg) {
         expr: 'idle', prevExpr: 'idle', mix: 1, squash: 1, shakeX: 0, shakeY: 0, tray: 0, feed: 0,
         tint: { color: '#ff2a10', alpha: 0, mode: undefined },
         glowColor: null, glow: 1, eyeLook: { x: 0, y: 0 }, t: 0, lcd: null, eyeOpen: 1, rot: 0, sweat: 0, smoke: 0,
+        burst: 0, repair: 0,
       },
       red: 0, light: 1,
     };
@@ -74,6 +121,38 @@ export function createView(ctx, cfg) {
   // ---- events from the rules ----
 
   function onIntro() { S.possessed = false; }
+
+  // A fight is being set up (new stage, retry or restart): nothing of the previous villain may carry over.
+  function resetVillainState(maxHp) {
+    const s = S;
+    s.barTarget = maxHp;
+    s.barCur = 0;
+    s.barGhost = 0;
+    s.barHold = 0;
+    s.mood = 'calm';
+    s.moodFlash = 99;
+    s.expr = 'idle';
+    s.prevExpr = 'idle';
+    s.mix = 1;
+    s.pGlow = 0;
+    s.pShield = 0;
+    s.pHurtT = 99; s.pStunT = 99; s.pBlockT = 99; s.pBrokenT = 99; s.pLaunchT = 99; s.pActionT = 99;
+    s.pRepairT = 99; s.pBurstT = 99;
+    s.burst = 0;
+    s.possessed = false;
+    s.overT = -1;
+    s.overWinner = null;
+  }
+
+  function onStage() {
+    resetVillainState(S.maxHp);
+    S.vkey = null;                       // the next update re-reads the villain and its numbers
+  }
+
+  function onUnlocked() {
+    popup(TEXT.unlocked, '#ffd040', 46, 640, 140, 2.6);
+    fxc('burst', 640, 140, { count: 18, colors: ['#ffd040', '#fff6a0', '#ffffff'], speed: [100, 340], angle: -Math.PI / 2, spread: Math.PI * 1.5, life: [0.5, 1.1], size: [3, 7], gravity: 300, shape: 'spark', blend: 'add' });
+  }
 
   function onFight() { popup(TEXT.go, '#ffe27a', 64, 640, 250, 1.0); }
 
@@ -123,7 +202,13 @@ export function createView(ctx, cfg) {
 
   function onPrinterAction({ action }) {
     S.pActionT = 0;
-    if (action === 'blast' || action === 'spark') {
+    if (action === 'burst') {
+      S.pBurstT = 0;
+      fxc('ring', MOUTH.x, MOUTH.y - 20, { r0: 10, r1: 120, life: 0.45, color: BURST_COLOR, width: 6 });
+      fxc('ring', MOUTH.x, MOUTH.y - 20, { r0: 6, r1: 70, life: 0.3, color: '#ffffff', width: 3 });
+    } else if (action === 'repair') {
+      fxc('ring', PX, PY, { r0: 30, r1: 200, life: 0.5, color: REPAIR_COLOR, width: 5 });
+    } else if (action === 'blast' || action === 'spark') {
       fxc('ring', MOUTH.x, MOUTH.y - 20, { r0: 10, r1: 90, life: 0.4, color: action === 'blast' ? '#ff6a40' : '#ffb060', width: 5 });
     } else if (action === 'ward') {
       fxc('ring', PX - 200, PY, { r0: 10, r1: 70, life: 0.35, color: '#ffd040', width: 5 });
@@ -131,7 +216,7 @@ export function createView(ctx, cfg) {
   }
 
   function onPrinterHit({ damage, level, hp, reflect, mood }) {
-    S.barTarget = Math.max(0, hp);
+    if (Number.isFinite(hp)) S.barTarget = Math.max(0, hp);
     S.pHurtT = 0;
     S.pHitLevel = level;
     S.pHitDamage = damage;
@@ -171,6 +256,26 @@ export function createView(ctx, cfg) {
     fxc('ring', PX - 40, PY - 20, { r0: 20, r1: 190, life: 0.45, color: '#7ad8f8', width: 8 });
     fxc('hitStop', 0.06);
     fxc('floatText', PX, PY - 170, TEXT.outcomes.interrupted, { color: '#7ad8f8', size: 44, life: 1.1, rise: 60 });
+  }
+
+  // The villain mended itself: the bar goes UP (barTarget above barCur is never read as damage).
+  function onPrinterRepair({ heal, hp }) {
+    const h = Number.isFinite(heal) ? heal : 0;
+    if (Number.isFinite(hp)) S.barTarget = Math.max(0, hp);
+    S.pRepairT = 0;
+    S.repairHeal = h;
+    if (ctx.sfx && typeof ctx.sfx.play === 'function') ctx.sfx.play('heal');
+    fxc('burst', PX, PY + 20, { count: 22, colors: [REPAIR_COLOR, '#b8ffc8', '#ffffff'], speed: [40, 200], angle: -Math.PI / 2, spread: Math.PI * 1.3, life: [0.6, 1.2], size: [4, 9], gravity: -140, drag: 1.1, shape: 'circle', blend: 'add' });
+    fxc('ring', PX, PY, { r0: 30, r1: 230, life: 0.5, color: REPAIR_COLOR, width: 7 });
+    fxc('floatText', PX - 20, PY - 118, `+${h}`, { color: REPAIR_COLOR, size: 52, life: 1.1, rise: 80 });
+    fxc('floatText', PX, PY - 176, TEXT.outcomes.repaired, { color: '#9dffb4', size: 38, life: 1.2, rise: 50 });
+  }
+
+  function onPrinterRepairInterrupted() {
+    S.pStunT = 0;
+    S.pRepairT = 99;
+    fxc('ring', PX - 40, PY - 20, { r0: 20, r1: 190, life: 0.45, color: '#7ad8f8', width: 8 });
+    fxc('floatText', PX, PY - 176, TEXT.outcomes.repairStopped, { color: '#7ad8f8', size: 40, life: 1.2, rise: 60 });
   }
 
   function onPlayerHit({ damage, hp, canceled }) {
@@ -225,8 +330,8 @@ export function createView(ctx, cfg) {
 
   function onMend({ hp }) {
     S.healT = 0;
-    const idx = Math.max(0, Math.min(T.playerHp - 1, hp - 1));
-    S.hearts[idx].pop = 0;
+    const idx = Number.isFinite(hp) ? Math.max(0, Math.min(T.playerHp - 1, hp - 1)) : 0;
+    if (S.hearts[idx]) S.hearts[idx].pop = 0;
     const p = heartPos(idx);
     fxc('burst', S.handX, S.handY + 60, { count: 20, colors: ['#6dff90', '#9dffb4', '#ffffff'], speed: [40, 160], angle: -Math.PI / 2, spread: Math.PI * 1.2, life: [0.6, 1.1], size: [4, 9], gravity: -120, drag: 1.2, shape: 'circle', blend: 'add' });
     fxc('ring', p.x, p.y, { r0: 14, r1: 62, life: 0.45, color: '#7dffa0', width: 6 });
@@ -252,6 +357,8 @@ export function createView(ctx, cfg) {
     launch: onLaunch, windup: onWindup, charge: onCharge, printerCharge: onPrinterCharge,
     printerAction: onPrinterAction, printerHit: onPrinterHit, printerBlock: onPrinterBlock,
     printerWardBroken: onPrinterWardBroken, printerInterrupted: onPrinterInterrupted,
+    printerRepair: onPrinterRepair, printerRepairInterrupted: onPrinterRepairInterrupted,
+    stage: onStage, unlocked: onUnlocked,
     playerHit: onPlayerHit, wardUp: onWardUp, wardBlock: onWardBlock, wardPerfect: onWardPerfect,
     wardBroken: onWardBroken, mend: onMend, over: onOver,
   };
@@ -334,13 +441,14 @@ export function createView(ctx, cfg) {
   function exprTarget(snap) {
     const s = S;
     if (s.overT >= 0 && s.overWinner) return s.overWinner === 'player' ? 'defeated' : 'smug';
-    if (snap.phase === 'tutorial' || snap.phase === 'intro') return 'idle';
+    if (snap.phase === 'tutorial' || snap.phase === 'intro' || snap.phase === 'select') return 'idle';
     const st = snap.printerState;
     if (st === 'stun') return s.pStunT < 0.18 ? 'hurt' : 'dizzy';
     if (s.pHurtT < FX.HURT_TIME) return 'hurt';
     if (st === 'gather') return 'charging';
-    if (st === 'spark') return 'angry';
+    if (st === 'spark' || st === 'burst') return 'angry';
     if (st === 'blast') return 'enraged';
+    if (st === 'repair') return 'focus';
     if (st === 'ward') return 'open';
     if (s.hurtT < FX.SMUG_TIME) return 'smug';
     return snap.mood === 'furious' ? 'panic' : snap.mood === 'angry' ? 'focus' : 'idle';
@@ -351,12 +459,25 @@ export function createView(ctx, cfg) {
     const s = S;
     s.snap = snap;
     s.hand = hand || null;
-    if (snap.phase !== s.phase) { s.phase = snap.phase; s.phaseT = 0; }
+    bind(snap);
+    const vkey = `${s.stageIdx}:${s.vil.id}`;
+    if (vkey !== s.vkey) {
+      s.vkey = vkey;
+      resetVillainState(s.maxHp);
+    }
+    if (snap.phase !== s.phase) {
+      s.phase = snap.phase;
+      s.phaseT = 0;
+      // The shell's outline of the hand is the cursor of the stage select; during the duel the view draws the hand itself.
+      const layer = ghost && ghost.layer;
+      if (layer && typeof layer.setMode === 'function') layer.setMode(snap.phase === 'select' ? 'auto' : 'off');
+    }
 
     if (d > 0) {
       s.clock += d;
       s.phaseT += d;
       s.pHurtT += d; s.pStunT += d; s.pBlockT += d; s.pBrokenT += d; s.pLaunchT += d; s.pActionT += d;
+      s.pRepairT += d; s.pBurstT += d;
       s.blockT += d; s.perfectT += d; s.brokenT += d; s.hurtT += d; s.healT += d; s.castT += d;
       s.moodFlash += d; s.tutFlash += d;
       for (let i = 0; i < 3; i++) { s.pipPop[i] += d; s.pPipPop[i] += d; }
@@ -368,20 +489,21 @@ export function createView(ctx, cfg) {
 
     // Intro: the printer wakes up, the possession hits.
     if (snap.phase === 'intro') {
-      const u = (s.phaseT / Math.max(0.2, T.introTime)) * 2;
+      const u = (s.phaseT / s.introTime) * 2;
       if (!s.possessed && u >= 1.1) {
         s.possessed = true;
         fxc('flash', '#ff3a20', 0.4, 0.22);
         fxc('shake', 0.3);
         fxc('burst', PX, PY - 40, { count: 14, colors: ['#ff5a30', '#ffb020'], speed: [120, 380], angle: -Math.PI / 2, spread: Math.PI * 1.3, life: [0.3, 0.7], size: [3, 6], gravity: 400, shape: 'spark', blend: 'add' });
-        popup(TEXT.intro, '#ff6a50', 52, 640, 250, 1.3);
+        popup(s.vil.intro || TEXT.intro, '#ff6a50', 52, 640, 250, 1.3);
       }
     } else if (!s.possessed) {
       s.possessed = true;
     }
 
     // Mood follows the HP (the flash is fired by the hit event).
-    if (snap.mood !== s.mood && s.moodFlash > 1) s.mood = snap.mood;
+    if (snap.phase === 'select') s.mood = 'calm';
+    else if (snap.mood && snap.mood !== s.mood && s.moodFlash > 1) s.mood = snap.mood;
 
     // The live hand.
     const hnd = s.hand;
@@ -402,7 +524,9 @@ export function createView(ctx, cfg) {
     }
 
     // Shield, lock chip, printer ward.
-    s.shield += ((snap.wardUp ? 1 : 0) - s.shield) * Math.min(1, d * 16);
+    // Up: a short linear ramp (the shield pops open right after the commit); down: eases out.
+    if (snap.wardUp) s.shield = Math.min(1, s.shield + d / FX.SHIELD_UP);
+    else s.shield -= s.shield * Math.min(1, d * 16);
     if (s.shield < 0.001) s.shield = 0;
     s.pShield += ((snap.printerState === 'ward' ? 1 : 0) - s.pShield) * Math.min(1, d * 14);
     if (s.pShield < 0.001) s.pShield = 0;
@@ -412,7 +536,9 @@ export function createView(ctx, cfg) {
     if (s.lockA < 0.001) s.lockA = 0;
 
     // HP bar and hearts.
-    const introFill = snap.phase === 'intro' ? easeOutCubic(seg(s.phaseT / Math.max(0.2, T.introTime) * 2, 0.4, 1.4)) * T.printerHp : T.printerHp;
+    const introFill = snap.phase === 'intro' ? easeOutCubic(seg(s.phaseT / s.introTime * 2, 0.4, 1.4)) * s.maxHp : s.maxHp;
+    if (snap.phase === 'intro') s.barTarget = s.maxHp;
+    else if (Number.isFinite(snap.printerHp) && snap.printerHp > s.barTarget + 1e-6 && snap.phase !== 'select') s.barTarget = Math.min(s.maxHp, snap.printerHp);
     if (s.barTarget < s.barCur) {
       s.barCur = s.barTarget;
       s.barHold = 0.3;
@@ -448,7 +574,7 @@ export function createView(ctx, cfg) {
     s.mix = Math.min(1, s.mix + d * (fast ? FX.BLEND_FAST : FX.BLEND_SLOW));
 
     // Room lighting: dark while the printer wakes, red with the mood.
-    const u = snap.phase === 'intro' ? (s.phaseT / Math.max(0.2, T.introTime)) * 2 : snap.phase === 'tutorial' ? 9 : 9;
+    const u = snap.phase === 'intro' ? (s.phaseT / s.introTime) * 2 : 9;
     let l = 0.93 + 0.04 * Math.sin(u * 37) * Math.sin(u * 11);
     if (u < 1.0) {
       const hh = hash(Math.floor(u * 14));
@@ -470,7 +596,7 @@ export function createView(ctx, cfg) {
     const p = s.pose;
     const t = s.clock;
     const st = snap.printerState;
-    const lv = snap.printerCharge;
+    const lv = snap.printerCharge || 0;
     p.t = t;
     p.expr = s.expr;
     p.prevExpr = s.prevExpr;
@@ -485,6 +611,8 @@ export function createView(ctx, cfg) {
     p.lcd = null;
     p.eyeOpen = 1;
     p.rot = 0;
+    p.burst = 0;
+    p.repair = 0;
     p.sweat = s.mood === 'furious' ? 1 : 0;
     p.smoke = s.mood === 'furious' ? 0.5 : s.mood === 'angry' ? 0.2 : 0;
     p.eyeLook.x = s.lookX + 0.08 * Math.sin(t * 0.9);
@@ -493,10 +621,10 @@ export function createView(ctx, cfg) {
     let tintAlpha = s.mood === 'furious' ? 0.14 : s.mood === 'angry' ? 0.06 : 0;
 
     if (snap.phase === 'intro') {
-      const u = (s.phaseT / Math.max(0.2, T.introTime)) * 2;
+      const u = (s.phaseT / s.introTime) * 2;
       p.eyeOpen = seg(u, 0.3, 0.6);
-      const word = 'POSSUÍDA';
-      const n = Math.floor(seg(u, 0.35, 1.05) * 8.0001);
+      const word = String(s.vil.word || '');
+      const n = Math.floor(seg(u, 0.35, 1.05) * (word.length + 0.0001));
       p.lcd = u >= 1.1 ? word : word.slice(0, n) + (Math.floor(u * 8) % 2 === 0 && u >= 0.3 ? '_' : '');
       if (u >= 1.1) {
         p.shakeX = Math.sin(u * 85) * (1 - seg(u, 1.1, 1.55)) * 4;
@@ -507,7 +635,7 @@ export function createView(ctx, cfg) {
 
     // Charge glow: grows with the printer's charge level (and with the gathering progress toward the next one).
     const gTarget = lv > 0 ? 0.4 + 0.32 * lv : 0;
-    const gatherK = st === 'gather' ? snap.printerGather : 0;
+    const gatherK = st === 'gather' ? snap.printerGather || 0 : 0;
     s.pGlow += ((gTarget + 0.25 * gatherK) - s.pGlow) * 0.25;
     if (s.pGlow > 0.02) {
       p.glowColor = PRINTER_LV[Math.max(1, lv)];
@@ -530,11 +658,41 @@ export function createView(ctx, cfg) {
       p.feed = k;
       p.glowColor = PRINTER_LV[Math.max(1, lv)];
       p.glow = Math.max(p.glow, 0.5 + 0.6 * k);
+    } else if (st === 'burst') {
+      // The burst tell: a fast, hard vibration and a cold cyan glow (a spark is a slow orange wobble).
+      p.shakeX = Math.sin(t * 95) * (2 + 4 * k);
+      p.shakeY = Math.cos(t * 83) * (1 + 2.5 * k);
+      p.squash = 1 - 0.07 * k;
+      p.feed = k;
+      p.burst = Math.max(k, snap.burstLeft > 0 ? 0.5 : 0);
+      p.glowColor = BURST_COLOR;
+      p.glow = Math.max(p.glow, 0.5 + 0.7 * k) * (0.85 + 0.15 * Math.sin(t * 30));
+    } else if (st === 'repair') {
+      p.repair = k;
+      p.squash = 1 + 0.012 * Math.sin(t * 7);
+      p.eyeLook.y = 0.05;
+      p.glowColor = REPAIR_COLOR;
+      p.glow = 0.45 + 0.35 * k + 0.1 * Math.sin(t * 9);
+      p.lcd = `${Math.round(k * 100)}%`;
     } else if (st === 'ward') {
       p.glowColor = '#ffd040';
       p.glow = 0.5 + 0.2 * Math.sin(t * 8);
     } else if (st === 'stun') {
       p.rot = Math.sin(t * 5) * 0.05;
+    }
+    // Between the shots of a burst the rig keeps showing it.
+    if (st !== 'burst' && snap.burstLeft > 0) {
+      p.burst = 0.5;
+      p.glowColor = BURST_COLOR;
+      p.glow = Math.max(p.glow, 0.6);
+      p.shakeX += Math.sin(t * 95) * 2;
+    }
+    // Just mended: a green flash fading out.
+    if (s.pRepairT < FX.REPAIR_FLASH) {
+      const f = 1 - s.pRepairT / FX.REPAIR_FLASH;
+      p.glowColor = REPAIR_COLOR;
+      p.glow = Math.max(p.glow, 0.5 + 0.9 * f);
+      p.repair = Math.max(p.repair, f);
     }
     if (s.pLaunchT < 0.15) p.shakeX -= 6 * (1 - s.pLaunchT / 0.15);
 
@@ -573,7 +731,7 @@ export function createView(ctx, cfg) {
   const unitDemo = (pose) => unitHand(pose);
 
   const env = {
-    ctx, kit: ctx.kit, art: ctx.art, ghost, T, TEXT, drawPrinter, unit: unitDemo,
+    ctx, kit: ctx.kit, art: ctx.art, ghost, T, TEXT, rigFor, unit: unitDemo,
   };
 
   function draw(g, snap, hand) {
@@ -582,7 +740,13 @@ export function createView(ctx, cfg) {
     env.art = ctx.art;
     const sn = snap || s.snap;
     if (!sn) return;
+    bind(sn);
     drawBackground(g, ctx.art, s);
+    if (sn.phase === 'select') {
+      drawStageSelect(g, s, env, sn, hand);
+      drawPopups(g, s);
+      return;
+    }
     drawPrinterLayer(g, s, env, sn);
     if (sn.phase === 'tutorial') {
       drawHud(g, s, env, sn);
@@ -594,6 +758,7 @@ export function createView(ctx, cfg) {
       drawProjectiles(g, s, env, sn);
       drawHud(g, s, env, sn);
       drawHelpButton(g, s, env, hand);
+      if (sn.phase === 'intro') drawStageBanner(g, s, env, sn);
       drawPopups(g, s);
       if (sn.phase === 'help') {
         drawHelp(g, s, env, sn);

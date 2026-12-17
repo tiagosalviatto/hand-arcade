@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<title>Rig preview: Monitor Amaldiçoado</title>
+<style>
+  body { margin: 0; background: #20242c; color: #dde; font: 12px/1.3 monospace; }
+  h2 { margin: 8px 10px 0; font-size: 13px; color: #ffd860; }
+  canvas { display: block; margin: 4px 10px; background: #3b4252; }
+  #bar { position: sticky; top: 0; background: #12141a; padding: 6px 10px; z-index: 2; }
+</style>
+<div id="bar">
+  <label><input type="checkbox" id="anim" checked> animate</label>
+  <label style="margin-left:12px">t = <input type="range" id="tt" min="0" max="20" step="0.05" value="0" style="vertical-align:middle"></label>
+  <label style="margin-left:12px">cell <select id="cs"><option>150</option><option selected>190</option><option>260</option></select> px</label>
+</div>
+<h2>Expressions (cross-fade: each cell fades in from the previous cell's face at mix 0.5 when "fade" is ticked)</h2>
+<label style="margin:0 10px"><input type="checkbox" id="fade"> fade from previous (mix 0.5)</label>
+<canvas id="c1"></canvas>
+<h2>feed 0, 0.25, 0.5, 0.75, 1 (idle) / feed on angry</h2>
+<canvas id="c2"></canvas>
+<h2>burst 0, 0.25, 0.5, 0.75, 1 (idle) / burst on smug</h2>
+<canvas id="c3"></canvas>
+<h2>repair 0, 0.25, 0.5, 0.75, 1 / lcd text / eyeOpen 0..1 / eyeLook</h2>
+<canvas id="c4"></canvas>
+<h2>squash 0.8, 0.9, 1, 1.1 / rot / tint red / tint white / glow magenta</h2>
+<canvas id="c5"></canvas>
+<script type="module">
+import { drawMonitor } from '../src/games/spell/rigs/monitor.js';
+import { EXPRESSIONS } from '../src/games/spell/printer.js';
+
+const $ = (id) => document.getElementById(id);
+const cvs = ['c1', 'c2', 'c3', 'c4', 'c5'].map($);
+let CELL = 190;
+
+function layout(c, n) {
+  const cols = Math.max(1, Math.floor((innerWidth - 20) / CELL));
+  const rows = Math.ceil(n / cols);
+  c.width = cols * CELL; c.height = rows * CELL;
+  return cols;
+}
+
+function grid(c, cells, t) {
+  const g = c.getContext('2d');
+  const cols = layout(c, cells.length);
+  g.clearRect(0, 0, c.width, c.height);
+  cells.forEach((cell, i) => {
+    const cx = (i % cols) * CELL;
+    const cy = Math.floor(i / cols) * CELL;
+    g.fillStyle = (i % 2) ? '#3b4252' : '#434c5e';
+    g.fillRect(cx, cy, CELL, CELL);
+    const size = CELL * 0.62;
+    drawMonitor(g, cx + CELL * 0.5, cy + CELL * 0.44, size, { t, ...cell.pose });
+    g.font = '11px monospace'; g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+    g.fillText(cell.label, cx + CELL / 2, cy + CELL - 6);
+  });
+}
+
+function frame(now) {
+  CELL = +$('cs').value;
+  const t = $('anim').checked ? now / 1000 : +$('tt').value;
+  const fade = $('fade').checked;
+  grid(cvs[0], EXPRESSIONS.map((e, i) => ({
+    label: e + (fade ? ' (from ' + EXPRESSIONS[(i + EXPRESSIONS.length - 1) % EXPRESSIONS.length] + ')' : ''),
+    pose: fade ? { expr: e, prevExpr: EXPRESSIONS[(i + EXPRESSIONS.length - 1) % EXPRESSIONS.length], mix: 0.5 } : { expr: e },
+  })), t);
+  const f5 = [0, 0.25, 0.5, 0.75, 1];
+  grid(cvs[1], [
+    ...f5.map((f) => ({ label: 'idle feed ' + f, pose: { expr: 'idle', feed: f, shakeX: Math.sin(t * 55) * 2 * f } })),
+    ...f5.map((f) => ({ label: 'angry feed ' + f, pose: { expr: 'angry', feed: f } })),
+    ...f5.map((f) => ({ label: 'enraged feed ' + f, pose: { expr: 'enraged', feed: f } })),
+  ], t);
+  grid(cvs[2], [
+    ...f5.map((f) => ({ label: 'idle burst ' + f, pose: { expr: 'idle', burst: f } })),
+    ...f5.map((f) => ({ label: 'smug burst ' + f, pose: { expr: 'smug', burst: f } })),
+    ...f5.map((f) => ({ label: 'angry burst ' + f, pose: { expr: 'angry', burst: f, glowColor: '#ff40d0', glow: f } })),
+  ], t);
+  grid(cvs[3], [
+    ...f5.map((f) => ({ label: 'repair ' + f, pose: { expr: 'focus', repair: f, glowColor: '#30ff70', glow: 0.4 } })),
+    { label: 'lcd "TESTE"', pose: { expr: 'idle', lcd: 'TESTE' } },
+    { label: 'lcd "" (none)', pose: { expr: 'idle', lcd: '' } },
+    { label: 'lcd 9 chars', pose: { expr: 'idle', lcd: 'WWWWWWWWW' } },
+    ...[0, 0.5, 1].map((o) => ({ label: 'eyeOpen ' + o, pose: { expr: 'idle', eyeOpen: o } })),
+    ...[[-1, 0], [1, 0], [0, -1], [0, 1]].map(([x, y]) => ({ label: `look ${x},${y}`, pose: { expr: 'idle', eyeLook: { x, y } } })),
+    { label: 'sweat + smoke', pose: { expr: 'panic', sweat: 1, smoke: 1 } },
+  ], t);
+  grid(cvs[4], [
+    ...[0.8, 0.9, 1, 1.1].map((q) => ({ label: 'squash ' + q, pose: { expr: 'idle', squash: q } })),
+    { label: 'rot 0.1', pose: { expr: 'idle', rot: 0.1 } },
+    { label: 'rot -0.1', pose: { expr: 'idle', rot: -0.1 } },
+    { label: 'tint red .3', pose: { expr: 'idle', tint: { color: '#ff2a10', alpha: 0.3 } } },
+    { label: 'tint white .7', pose: { expr: 'idle', tint: { color: '#ffffff', alpha: 0.7 } } },
+    { label: 'glow magenta', pose: { expr: 'idle', glowColor: '#ff40ff', glow: 1 } },
+    { label: 'glow gold', pose: { expr: 'idle', glowColor: '#ffd040', glow: 0.6 } },
+    { label: 'empty pose', pose: {} },
+  ], t);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>

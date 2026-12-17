@@ -406,3 +406,109 @@ and `src/fx/fx.js` (`ease`, `spring`). Everything else as in contracts v3 sectio
 `src/games/spell.js` and `src/games/spell/*` are the reference for how a tutorial phase and its "Pular" button are built.
 `tests/review.test.mjs` and `tests/contract.test.mjs` are frozen: if one of them breaks because of the new tutorial phase or physics,
 report it precisely instead of editing it.
+
+---
+
+# Contracts v6: spell duel stages (three villains) and a faster ward
+
+Goal: the printer is stage 1 of 3. Two more villains, each with ONE new move the player has to learn, for
+players who already beat the printer easily. Also: the ward is quicker to raise and to rebuild.
+
+Files prepared by the orchestrator and shared by everyone (read them first): `src/games/spell/villains.js`
+(villain data), `src/games/spell/rigs/index.js` (`RIGS`, `rigFor(id)`), `src/games/spell/layout.js`
+(`SELECT_TITLE`, `STAGE_CARDS`), `src/games/spell/text.js` (new TEXT keys: `outcomes.repaired`,
+`outcomes.repairStopped`, `stage`, `stageOf`, `selectTitle`, `selectHint`, `locked`, `lockedHint`, `unlocked`,
+`next`, `retry`, `again`).
+
+## 13. Rules (owner: rules agent; files `src/games/spell.js`, `src/games/spell/villains.js` tuning only,
+`src/ui/kit.js` endScreen label only, `tests/spell.test.mjs`, `tools/spell-bots.mjs`)
+
+### 13.1 Stages
+- `stage` 0..2 indexes `VILLAINS`. Effective tuning of a fight: `T = { ...TUNING, ...villain.tuning }`, rebuilt
+  in `resetFight()` (TUNING may be mutated by tools before a fight). ALL rule code reads `T`, never `TUNING`,
+  after that. Pure helpers get an optional last parameter `tuning = TUNING`: `moodFor(hp, tuning)`,
+  `idleGapFor(hp, tuning)`, `aiWeights(mood, charge, wardCooling, tuning)`.
+- `unlocked` (0..2) = highest stage the player may pick. Winning stage n (< 2) sets `unlocked = max(unlocked, n+1)`.
+  Persistence: `ctx.storage` if present (`{ get(key) -> string|null, set(key, string) }`), else
+  `globalThis.localStorage` ONLY when `typeof window !== 'undefined'`, always inside try/catch; key
+  `'hand-arcade:spell:unlocked'`. In Node tests there is no storage: `unlocked` starts at 0.
+- Flow. `start()`: tutorial first if not done (unchanged). Then, if `unlocked > 0`: phase `'select'`, else
+  stage 0 and the intro exactly as today (existing tests keep passing).
+  `'select'`: `hand.pinchStart` inside `STAGE_CARDS[i]` with `i <= unlocked` -> stage i, click sound, intro.
+  A pinch on a locked card plays `'miss'` and does nothing else.
+- End screen (kit.endScreen gains an optional `againLabel`, default `'Jogar de novo'`, nothing else changes):
+  - won, stage < 2: text `villain.win`, button `TEXT.next`; "again" -> next stage, straight to its intro.
+  - won, stage 2: text `villain.win`, button `TEXT.again`; "again" -> `'select'`.
+  - lost: text `villain.lose`, button `TEXT.retry`; "again" -> the same stage, straight to its intro.
+  Player HP, coffees, charge, ward: full reset at every fight (resetFight as today).
+- Test/tool entry point: `game.startStage(n)` = skip tutorial and select, reset, begin the intro of stage n
+  (does not change `unlocked`).
+
+### 13.2 New villain moves (printerState gains `'burst'` and `'repair'`)
+- `burst` (Rajada): wind-up `T.burstWindup` (the tell), then `T.burstCount` sparks, `T.burstGap` apart, each a
+  normal printer spark (`kind: 'spark'`, `T.printerSparkDamage`, `T.printerFlight`). Not interruptible (like a
+  spark). After the last one: idle. Events: `printerAction { action: 'burst' }`, then the usual `launch`.
+- `repair` (Reparo): lasts `T.repairTime`; when it completes the villain heals `T.repairHeal` (capped at
+  `T.printerHp`), event `printerRepair { heal, hp }`, then idle. ANY hit that deals damage during it
+  interrupts it: no heal, stun (`T.printerStun`), event `printerRepairInterrupted {}` (and the usual
+  `printerHit`). Only picked when `printerHp <= T.printerHp - T.repairHeal` and fewer than `T.repairMax`
+  repairs were STARTED this fight. The villain has no ward while repairing.
+- Weights tables gain `burst` and `repair` (missing or 0 = never). `ACTION_ORDER` becomes
+  `['gather', 'spark', 'ward', 'blast', 'burst', 'repair']`: with both at 0 the rng consumption and every pick
+  are identical to today (the printer must behave exactly as before, same seeds same fights).
+- New base TUNING keys (starting values, tune with the bots): `burstWindup 1.1, burstGap 0.6, burstCount 2,
+  repairTime 2.4, repairHeal 4, repairMax 3`.
+- Villains: stage 1 printer = today's numbers, no burst, no repair. Stage 2 monitor: more HP, shorter idle
+  gaps, slightly shorter tells, has `burst`. Stage 3 server: most HP, has `burst` and `repair`, reads the
+  player more often. Tells must stay readable by a human: no wind-up below 0.8 s, `printerFlight` >= 0.8,
+  `repairTime` >= 2.0.
+
+### 13.3 Faster ward
+- A per-sign commit hold: `TUNING.wardSignHold = 0.06` (the ward commits after 0.06 s of continuous `ward`
+  reading; every other sign keeps `signHold` 0.2). Tutorial holds are unchanged.
+- `wardBreakCooldown 3.0 -> 2.2`, `wardRegen 0.5 -> 0.7`.
+
+### 13.4 Snapshot / state / events (what the view receives)
+- `snapshot()` adds: `stage`, `stageCount` (3), `unlocked`, `villain` (the VILLAINS entry), `tuning` (the
+  effective T), `printerMaxHp` (= T.printerHp), `burstLeft` (sparks still to fire), `repairsLeft`,
+  `againLabel` (string for the end screen). `phase` may be `'select'`. `mood` uses the effective tuning.
+- `state` adds `stage` and `villain` (the id). Nothing is removed.
+- New events: `stage { stage, villain }` (emitted by resetFight when a fight is set up), `unlocked { stage }`,
+  `printerRepair`, `printerRepairInterrupted`; `over` gains `{ stage, last }`.
+
+### 13.5 Balance targets (tools/spell-bots.mjs, `--stage=N`, 100 seeds; bots learn to ward a burst tell and to
+cast at a repairing villain)
+| row | stage 1 | stage 2 | stage 3 |
+|---|---|---|---|
+| human anticipating, switch 1.1 s | 62-80% | 38-55% | 18-35% |
+| human anticipating, switch 0.8 s | >= 80% | 58-78% | 38-60% |
+| ideal bot | >= 90% | >= 85% | >= 75% |
+| idle, turtle, spark-spam, undefended charging | <= 5% | <= 5% | <= 5% |
+Median fight of the 1.1 s human: 40-90 s on every stage. Stage 3 must be harder than stage 2 on every human row.
+
+## 14. Rigs (owners: one agent per file; `src/games/spell/rigs/monitor.js`, `src/games/spell/rigs/server.js`)
+- `export function drawMonitor(g, x, y, size, pose)` / `drawServer(...)`: same signature, same pose object and
+  same local box as `drawPrinter` (read `src/games/spell/printer.js` top to bottom first; reuse
+  `printer-util.js`): local x -48..48, y -52..48, feet on y = 48, `size` maps 100 local units, squash keeps
+  volume and pivots on the feet, `rot` about the feet. All 11 `EXPRESSIONS` must look different, with
+  cross-fade (`prevExpr`, `mix`). Honour: `squash, shakeX, shakeY, rot, tint, glowColor, glow, eyeLook, eyeOpen,
+  lcd, sweat, smoke, t, feed` (`feed` 0..1 = attack about to leave: the emitter opens/glows). `tray` is ignored.
+  Two optional extra pose fields, 0..1, default 0: `burst` (burst tell) and `repair` (repair progress).
+- The villain's projectiles start at local (-11, 15) (screen MOUTH): the emitter/mouth must be there.
+- Same rules as the printer rig: pure canvas 2D, importable in Node, no clock, no `Math.random` (not even in a
+  comment: a source scan test forbids the string), no allocation of arrays/objects per frame beyond what
+  printer.js does, never throws on a missing or partial pose, always balances save/restore.
+- Look: retro 90s office, beige plastic, black 3 px outlines, same palette family as the printer.
+
+## 15. View (owner: view agent; `src/games/spell/view.js`, `scene.js`, `hud.js`, new `tests/spell-view.test.mjs`)
+- Draw the villain with `rigFor(snap.villain.id)`. Every printer-side number comes from
+  `snap.tuning` (fall back to the creation-time TUNING when a snapshot has none): HP bar length and mood marks,
+  intro time, etc. HUD name = `snap.villain.name`; HUD portrait = the rig itself drawn small, not the sprite.
+- Intro: popup `snap.villain.intro`, the LCD types `snap.villain.word`, plus a "Fase N de 3" line.
+- New states: `'burst'` (a tell that is clearly NOT a single spark: pose.burst, different colour/shake) and
+  `'repair'` (pose.repair, green glow; `printerRepair` -> floatText `+N` and TEXT.outcomes.repaired,
+  `printerRepairInterrupted` -> TEXT.outcomes.repairStopped). The fight screen still never names a sign.
+- Phase `'select'`: title TEXT.selectTitle, one card per villain on `STAGE_CARDS` (rig, "Fase N", title;
+  locked cards dimmed with TEXT.locked / TEXT.lockedHint; hot state under the hand), hint TEXT.selectHint.
+- `unlocked` event: popup TEXT.unlocked. The player's shield reaches full size in about 0.06 s.
+- Unknown events and snapshots without the new fields must not throw.

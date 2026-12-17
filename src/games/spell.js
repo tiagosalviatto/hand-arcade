@@ -1,5 +1,5 @@
 // Duelo de Feitiços: a free-form duel against the possessed printer (PROTOTYPE, mechanics first).
-// Rules: SPEC.md section 4. Contract: CONTRACTS.md sections 3 and 12, and "v4".
+// Rules: SPEC.md section 4. Contract: CONTRACTS.md sections 3 and 12, "v4" and "v6" (three villains = three stages).
 //
 // This file holds the RULES: a deterministic state machine driven by update(dt, hand) and ctx.rng().
 // Time comes only from dt, randomness only from ctx.rng() (the printer's decisions). What things look
@@ -8,7 +8,8 @@
 import { emptyHand } from '../core/handstate.js';
 import { createView } from './spell/view.js';
 import { TEXT, SIGN_ORDER } from './spell/text.js';
-import { HELP_BTN, SKIP_BTN } from './spell/layout.js';
+import { HELP_BTN, SKIP_BTN, STAGE_CARDS } from './spell/layout.js';
+import { VILLAINS } from './spell/villains.js';
 
 export const meta = { id: 'spell', title: 'Duelo de Feitiços', icon: 'icon_duel' };
 
@@ -24,6 +25,7 @@ export const TUNING = {
   maxCharge: 3,
   coffees: 2,
   signHold: 0.2,            // a sign counts once it has been read continuously this long
+  wardSignHold: 0.06,       // ... except the ward, which commits this fast: a shield is a reflex, and a long hold made it feel late
   signDropGrace: 0.15,      // a committed sign survives this long of 'none' (tracking dropout) without losing its commit
   gatherTime: 1.2,          // Concentrar: seconds per charge level (spec 1.0)
   gatherGrace: 2.5,         // partial gather progress survives this long while the sign is none/ward (then it is lost)
@@ -35,8 +37,8 @@ export const TUNING = {
   spellRecover: 1.0,        // (spec 0.7)
   wardStamina: 3.0,         // seconds of ward from full stamina (spec 1.5)
   wardDrain: 1,             // stamina per second while the ward is up
-  wardRegen: 0.5,           // stamina per second while not warding (and not broken)
-  wardBreakCooldown: 3.0,   // (spec 2.0)
+  wardRegen: 0.7,           // stamina per second while not warding (and not broken) (spec 0.5, was 0.5 before v6)
+  wardBreakCooldown: 2.2,   // (spec 2.0, was 3.0 before v6)
   perfectWindow: 0.9,       // PERFECT when the ward has been up for at most this long at the impact: "do not raise it too
                             // early". A ward held since before the tell is a normal block. (spec 0.35)
   reflectDamage: 1,         // a perfect ward hurts the printer by this much
@@ -57,6 +59,13 @@ export const TUNING = {
   printerWardBreakLevel: 2, // a feitico of at least this level breaks the printer's ward
   printerStun: 0.6,         // (spec 0.4)
   absorbCharge: 1,          // a player faisca that hits the printer's ward gives it this much charge ("Absorvido!")
+  // ---- villain moves of stages 2 and 3 (the printer never picks them: no weight) ----
+  burstWindup: 1.1,         // Rajada: the tell, clearly longer than a spark's so it reads as something else
+  burstGap: 0.6,            // seconds between the sparks of a burst
+  burstCount: 2,            // sparks per burst
+  repairTime: 2.4,          // Reparo: how long the villain is open to a faisca
+  repairHeal: 4,            // HP it gets back when the repair completes (capped at printerHp)
+  repairMax: 3,             // repairs STARTED per fight
   // ---- printer AI ----
   moodAngryHp: 13,          // HP <= this: angry (spec 8, scaled with the printer's HP)
   moodFuriousHp: 6,         // HP <= this: furious (spec 4)
@@ -97,29 +106,40 @@ export function readSign(hand) {
   return pose === 'point' ? 'cast' : 'none';
 }
 
-export function moodFor(printerHp) {
-  if (printerHp <= TUNING.moodFuriousHp) return 'furious';
-  if (printerHp <= TUNING.moodAngryHp) return 'angry';
+// The three pure helpers below take the effective tuning of the fight (TUNING merged with the villain's) as an
+// optional last parameter; the game itself always passes it.
+export function moodFor(printerHp, tuning = TUNING) {
+  if (printerHp <= tuning.moodFuriousHp) return 'furious';
+  if (printerHp <= tuning.moodAngryHp) return 'angry';
   return 'calm';
 }
 
-export function idleGapFor(printerHp) {
-  return TUNING.idleGap[moodFor(printerHp)];
+export function idleGapFor(printerHp, tuning = TUNING) {
+  return tuning.idleGap[moodFor(printerHp, tuning)];
 }
 
 // Weights for the printer's next action. gather is 0 at full charge (nothing left to gather: a documented
-// decision), ward is 0 during its cooldown, blast needs charge >= 1 and the mood's blastMinCharge.
-export function aiWeights(mood, charge, wardCooling) {
-  const w = TUNING.weights[mood] || TUNING.weights.calm;
-  return {
-    gather: charge >= TUNING.maxCharge ? 0 : w.gather,
+// decision), ward is 0 during its cooldown, blast needs charge >= 1 and the mood's blastMinCharge. burst and repair
+// are copied from the table only when it has them (a villain without them keeps the exact shape of v5); whether a
+// repair is allowed right now (HP, repairs left) is the game's call, not this pure function's.
+export function aiWeights(mood, charge, wardCooling, tuning = TUNING) {
+  const w = tuning.weights[mood] || tuning.weights.calm;
+  const out = {
+    gather: charge >= tuning.maxCharge ? 0 : w.gather,
     spark: w.spark,
     ward: wardCooling ? 0 : w.ward,
     blast: charge >= 1 && charge >= w.blastMinCharge ? w.blast : 0,
   };
+  if (w.burst > 0) out.burst = w.burst;
+  if (w.repair > 0) out.repair = w.repair;
+  return out;
 }
 
-const ACTION_ORDER = ['gather', 'spark', 'ward', 'blast'];
+// Order matters: it is the order the weighted pick walks, so appending new actions leaves every older pick unchanged.
+const ACTION_ORDER = ['gather', 'spark', 'ward', 'blast', 'burst', 'repair'];
+
+const STORAGE_KEY = 'hand-arcade:spell:unlocked';
+const LAST_STAGE = VILLAINS.length - 1;
 
 // Weighted pick from r in [0, 1): one rng() call.
 export function pickWeighted(weights, r) {
@@ -142,7 +162,11 @@ export function pickWeighted(weights, r) {
 // ---------------------------------------------------------------- the game
 
 export function createGame(ctx) {
-  const T = TUNING;
+  // T = the effective tuning of the current fight: TUNING with the villain's numbers on top. Rebuilt by resetFight()
+  // (tools may mutate TUNING before a fight, never during one). Every rule below reads T, never TUNING.
+  const tuningFor = (n) => ({ ...TUNING, ...VILLAINS[n].tuning });
+  let stage = 0;
+  let T = tuningFor(stage);
   const view = createView(ctx, { TUNING, TEXT });
 
   // flow
@@ -154,6 +178,7 @@ export function createGame(ctx) {
   let winner = null;
   let clock = 0;            // fight time, accumulated from dt
   let lastHand = emptyHand();
+  let unlocked = 0;         // highest stage the player may pick (0..2)
 
   // player
   let playerHp = T.playerHp;
@@ -185,23 +210,58 @@ export function createGame(ctx) {
 
   // printer
   let printerHp = T.printerHp;
-  let pState = 'idle';      // 'idle' | 'gather' | 'spark' | 'blast' | 'ward' | 'stun'
+  let pState = 'idle';      // 'idle' | 'gather' | 'spark' | 'blast' | 'ward' | 'stun' | 'burst' | 'repair'
   let pTimer = 0;
   let pTotal = 0;
   let pCharge = 0;
   let pGather = 0;
   let pWardCd = 0;
+  let burstLeft = 0;        // sparks of the running burst still to fire (the first one included while it winds up)
+  let repairsStarted = 0;   // repairs started this fight (the cap is T.repairMax)
 
   // projectiles in flight: { id, owner, kind, level, damage, total, left }
   let projectiles = [];
   let nextId = 1;
 
   function play(name) { ctx.sfx.play(name); }
-  function ev(type, data) { view.event(type, data || {}); }
+  // ctx.onSpellEvent (optional, tests and tools only) sees every event the view is told about.
+  function ev(type, data) {
+    view.event(type, data || {});
+    if (typeof ctx.onSpellEvent === 'function') ctx.onSpellEvent(type, data || {});
+  }
 
   // ---------------------------------------------------------------- setup
 
+  // ---- progress (which stages the player may pick), kept in ctx.storage or, in a browser, localStorage ----
+
+  function storage() {
+    try {
+      if (ctx.storage && typeof ctx.storage.get === 'function' && typeof ctx.storage.set === 'function') return ctx.storage;
+      if (typeof window !== 'undefined' && globalThis.localStorage) {
+        const ls = globalThis.localStorage;
+        return { get: (k) => ls.getItem(k), set: (k, v) => ls.setItem(k, v) };
+      }
+    } catch { /* storage blocked: progress just lives in memory */ }
+    return null;
+  }
+
+  function loadUnlocked() {
+    try {
+      const st = storage();
+      const n = st ? parseInt(st.get(STORAGE_KEY), 10) : NaN;
+      unlocked = Number.isFinite(n) ? Math.max(0, Math.min(LAST_STAGE, n)) : 0;
+    } catch { unlocked = 0; }
+  }
+
+  function saveUnlocked() {
+    try {
+      const st = storage();
+      if (st) st.set(STORAGE_KEY, String(unlocked));
+    } catch { /* ignore */ }
+  }
+
   function resetFight() {
+    T = tuningFor(stage);
     playerHp = T.playerHp;
     charge = 0;
     coffees = T.coffees;
@@ -228,16 +288,41 @@ export function createGame(ctx) {
     noneFor = 0;
     printerHp = T.printerHp;
     pState = 'idle';
-    pTimer = idleGapFor(printerHp);
+    pTimer = idleGapFor(printerHp, T);
     pTotal = pTimer;
     pCharge = 0;
     pGather = 0;
     pWardCd = 0;
+    burstLeft = 0;
+    repairsStarted = 0;
     projectiles = [];
     nextId = 1;
     clock = 0;
     winner = null;
     overTime = 0;
+    ev('stage', { stage, villain: VILLAINS[stage].id });
+  }
+
+  // Set up a fight against villain n and show its intro (no tutorial, no select).
+  function beginStage(n) {
+    stage = Math.max(0, Math.min(LAST_STAGE, n | 0));
+    view.reset();
+    resetFight();
+    resetSigns(emptyHand());
+    beginIntro();
+  }
+
+  function toSelect() {
+    view.reset();
+    resetFight();
+    resetSigns(emptyHand());
+    phase = 'select';
+  }
+
+  // After the tutorial (or straight away once it has been seen): the stage select if there is a choice to make.
+  function afterTutorial() {
+    if (unlocked > 0) toSelect();
+    else beginIntro();
   }
 
   function resetSigns(hand) {
@@ -266,7 +351,7 @@ export function createGame(ctx) {
     tutorialDone = true;
     play('go');
     ev('tutorialDone', {});
-    beginIntro();
+    afterTutorial();
   }
 
   function endGame(who) {
@@ -275,7 +360,12 @@ export function createGame(ctx) {
     overTime = 0;
     wardUp = false;
     play(who === 'player' ? 'win' : 'gameover');
-    ev('over', { winner: who });
+    ev('over', { winner: who, stage, last: stage >= LAST_STAGE });
+    if (who === 'player' && stage < LAST_STAGE && unlocked < stage + 1) {
+      unlocked = stage + 1;
+      saveUnlocked();
+      ev('unlocked', { stage: unlocked });
+    }
   }
 
   function checkEnd() {
@@ -286,6 +376,11 @@ export function createGame(ctx) {
 
   // ---------------------------------------------------------------- sign tracking
 
+  // The ward commits much faster than the other signs (wardSignHold); the tutorial has its own hold.
+  function holdOf(sign) {
+    return sign === 'ward' && T.wardSignHold > 0 ? T.wardSignHold : T.signHold;
+  }
+
   function trackSign(d, hand) {
     const raw = readSign(hand);
     if (raw !== signRead) {
@@ -295,7 +390,7 @@ export function createGame(ctx) {
       signTime += d;
     }
     prevCommitted = committed;
-    let c = raw !== 'none' && signTime >= T.signHold - EPS ? raw : 'none';
+    let c = raw !== 'none' && signTime >= holdOf(raw) - EPS ? raw : 'none';
     // Tracking dropouts: a committed sign stays committed through up to signDropGrace of 'none' (and when the same
     // sign comes back), so a flicker neither loses the commit nor re-fires the cast edge. Another sign: no grace.
     if (prevCommitted !== 'none' && c !== prevCommitted) {
@@ -456,8 +551,9 @@ export function createGame(ctx) {
   // ---------------------------------------------------------------- printer
 
   function enterIdle() {
+    burstLeft = 0;
     pState = 'idle';
-    pTimer = idleGapFor(printerHp);
+    pTimer = idleGapFor(printerHp, T);
     pTotal = pTimer;
     pGather = 0;
   }
@@ -483,6 +579,18 @@ export function createGame(ctx) {
       pTimer = T.printerWardTime;
       pTotal = pTimer;
       play('open');
+    } else if (kind === 'burst') {
+      pState = 'burst';
+      burstLeft = T.burstCount;
+      pTimer = T.burstWindup;
+      pTotal = pTimer;
+      play('charge');
+    } else if (kind === 'repair') {
+      pState = 'repair';
+      repairsStarted += 1;
+      pTimer = T.repairTime;
+      pTotal = pTimer;
+      play('open');
     }
     ev('printerAction', { action: kind, charge: pCharge });
   }
@@ -504,10 +612,13 @@ export function createGame(ctx) {
   }
 
   function decide() {
-    const mood = moodFor(printerHp);
+    const mood = moodFor(printerHp, T);
     const reading = playerReading();
     if (reading && ctx.rng() < T.readChance[mood]) return reading;
-    return pickWeighted(aiWeights(mood, pCharge, pWardCd > EPS), ctx.rng());
+    const w = aiWeights(mood, pCharge, pWardCd > EPS, T);
+    // A repair only makes sense when it would heal the full amount, and only a few times per fight.
+    if (w.repair && !(printerHp <= T.printerHp - T.repairHeal && repairsStarted < T.repairMax)) w.repair = 0;
+    return pickWeighted(w, ctx.rng());
   }
 
   function launchPrinter(kind, level, damage) {
@@ -526,7 +637,7 @@ export function createGame(ctx) {
         pGather = Math.max(0, pGather - T.printerGatherTime);
         pCharge = Math.min(T.maxCharge, pCharge + 1);
         ev('printerCharge', { charge: pCharge });
-        if (pCharge >= T.maxCharge || ctx.rng() < T.releaseChance[moodFor(printerHp)]) startAction('blast');
+        if (pCharge >= T.maxCharge || ctx.rng() < T.releaseChance[moodFor(printerHp, T)]) startAction('blast');
       }
     } else if (pState === 'spark') {
       pTimer -= d;
@@ -542,6 +653,24 @@ export function createGame(ctx) {
         launchPrinter('blast', level, level);
         play('blast');
         pCharge = 0;
+        enterIdle();
+      }
+    } else if (pState === 'burst') {
+      // The wind-up is the tell; then burstCount ordinary sparks, burstGap apart. Not interruptible, like a spark.
+      pTimer -= d;
+      if (pTimer <= EPS) {
+        launchPrinter('spark', 0, T.printerSparkDamage);
+        play('whoosh');
+        burstLeft -= 1;
+        if (burstLeft > 0) { pTimer = T.burstGap; pTotal = pTimer; } else enterIdle();
+      }
+    } else if (pState === 'repair') {
+      pTimer -= d;
+      if (pTimer <= EPS) {
+        const heal = Math.max(0, Math.min(T.repairHeal, T.printerHp - printerHp));
+        printerHp += heal;
+        play('heal');
+        ev('printerRepair', { heal, hp: printerHp });
         enterIdle();
       }
     } else if (pState === 'ward') {
@@ -581,7 +710,7 @@ export function createGame(ctx) {
     const interrupt = pState === 'gather' || pState === 'blast';
     const lostCharge = interrupt ? pCharge : 0;
     play('hit');
-    ev('printerHit', { damage, level, hp: printerHp, reflect: !!reflect, interrupted: interrupt, mood: moodFor(printerHp) });
+    ev('printerHit', { damage, level, hp: printerHp, reflect: !!reflect, interrupted: interrupt, mood: moodFor(printerHp, T) });
     if (interrupt) {
       pCharge = 0;
       pGather = 0;
@@ -589,6 +718,12 @@ export function createGame(ctx) {
       pTimer = T.printerStun;
       pTotal = pTimer;
       ev('printerInterrupted', { lostCharge });
+    } else if (pState === 'repair' && damage > 0 && printerHp > 0) {
+      // Any damage while it repairs: no heal, and it is stunned like an interrupted gather.
+      pState = 'stun';
+      pTimer = T.printerStun;
+      pTotal = pTimer;
+      ev('printerRepairInterrupted', {});
     }
     checkEnd();
   }
@@ -669,13 +804,38 @@ export function createGame(ctx) {
     stepProjectiles();
   }
 
+  // "Again" on the end screen: next stage after a win (back to the select after the last one), the same stage after a loss.
+  function afterEnd() {
+    if (winner === 'player') {
+      if (stage < LAST_STAGE) beginStage(stage + 1);
+      else toSelect();
+    } else beginStage(stage);
+  }
+
+  function stepSelect(hand) {
+    if (!hand.pinchStart) return;
+    for (let i = 0; i < STAGE_CARDS.length && i < VILLAINS.length; i++) {
+      const c = STAGE_CARDS[i];
+      if (!ctx.kit.hit(hand, c.x, c.y, c.w, c.h)) continue;
+      if (i <= unlocked) {
+        play('click');
+        beginStage(i);
+      } else play('miss');
+      return;
+    }
+  }
+
   function step(d, hand) {
     if (phase === 'over') {
       overTime += d;
       if (overTime < T.endGuard) return;
       const act = ctx.kit.endScreenAction(ctx, hand);
-      if (act === 'again') api.start();
+      if (act === 'again') afterEnd();
       else if (act === 'exit') ctx.exit();
+      return;
+    }
+    if (phase === 'select') {
+      stepSelect(hand);
       return;
     }
     if (phase === 'help') {
@@ -710,20 +870,27 @@ export function createGame(ctx) {
   }
 
   // The full internal picture, handed to the view every frame (live arrays, read-only by convention).
+  function againLabel() {
+    if (winner === 'player') return stage < LAST_STAGE ? TEXT.next : TEXT.again;
+    return winner === 'printer' ? TEXT.retry : TEXT.again;
+  }
+
   function snapshot() {
     return {
       phase,
+      stage, stageCount: VILLAINS.length, unlocked, villain: VILLAINS[stage], tuning: T,
+      printerMaxHp: T.printerHp, burstLeft, repairsLeft: Math.max(0, T.repairMax - repairsStarted), againLabel: againLabel(),
       clock,
       playerHp, printerHp, charge, coffees,
       wardStamina, wardBroken, wardBrokenLeft, wardUp, wardUpFor,
       playerAction: action, actionTimer, actionTotal, windupLevel,
       gatherProgress: gatherProgress / T.gatherTime,
       mendProgress: mendProgress / T.mendTime,
-      sign: committed, signRead, signAge: committed !== 'none' && committed === signRead ? Math.max(signTime, commitTime + T.signHold) : signTime,
-      signProgress: signRead === 'none' ? 0 : Math.min(1, signTime / T.signHold),
+      sign: committed, signRead, signAge: committed !== 'none' && committed === signRead ? Math.max(signTime, commitTime + holdOf(committed)) : signTime,
+      signProgress: signRead === 'none' ? 0 : Math.min(1, signTime / holdOf(signRead)),
       printerState: pState, printerTimer: pTimer, printerTotal: pTotal, printerCharge: pCharge,
       printerGather: pGather / T.printerGatherTime, printerWardCooldown: pWardCd,
-      mood: moodFor(printerHp),
+      mood: moodFor(printerHp, T),
       projectiles,
       tutorialStep, tutorialProgress: tutorialProgress(),
       overTime, winner,
@@ -732,12 +899,19 @@ export function createGame(ctx) {
 
   const api = {
     start() {
+      stage = 0;
+      view.reset();
       resetFight();
       tutorialStep = 0;
       resetSigns(emptyHand());
-      view.reset();
-      if (tutorialDone) beginIntro();
+      if (tutorialDone) afterTutorial();
       else phase = 'tutorial';
+    },
+
+    // Tests and tools: skip the tutorial and the select, set up villain n and begin its intro. `unlocked` is untouched.
+    startStage(n) {
+      tutorialStep = 0;
+      beginStage(n);
     },
 
     update(dt, hand) {
@@ -750,8 +924,9 @@ export function createGame(ctx) {
     draw(g) {
       view.draw(g, snapshot(), lastHand);
       if (phase === 'over') {
-        const t = winner === 'player' ? TEXT.win : TEXT.lose;
-        ctx.kit.endScreen(g, ctx, lastHand || emptyHand(), { title: t.title, lines: t.lines });
+        const v = VILLAINS[stage];
+        const t = winner === 'player' ? v.win : v.lose;
+        ctx.kit.endScreen(g, ctx, lastHand || emptyHand(), { title: t.title, lines: t.lines, againLabel: againLabel() });
       }
     },
 
@@ -761,7 +936,8 @@ export function createGame(ctx) {
       return {
         phase, playerHp, printerHp, charge, wardStamina, wardBroken, wardUp, coffees,
         playerAction: action, sign: committed, printerState: pState, printerCharge: pCharge,
-        mood: moodFor(printerHp), winner,
+        mood: moodFor(printerHp, T), winner,
+        stage, villain: VILLAINS[stage].id,
       };
     },
 
@@ -772,6 +948,7 @@ export function createGame(ctx) {
     },
   };
 
+  loadUnlocked();
   api.start();
   return api;
 }

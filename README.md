@@ -66,6 +66,14 @@ Um duelo livre contra uma impressora possuída. Ninguém diz o que fazer: você 
 
 O triângulo do duelo: a faísca interrompe a concentração, o escudo bloqueia a faísca, o feitiço carregado quebra o escudo. Tomar um golpe zera a sua carga. Você começa com 5 vidas; a impressora tem 26 pontos e fica mais agressiva conforme perde vida.
 
+São três fases, cada vilão com um golpe novo para aprender. Vencer uma fase libera a próxima (o progresso fica salvo no navegador) e o jogo passa a abrir numa tela de escolha de adversário.
+
+| Fase | Vilão | Vida | O que muda |
+|---|---|---|---|
+| 1 | Impressora Possuída | 26 | o duelo básico |
+| 2 | Monitor Amaldiçoado | 34 | mais rápido; **Rajada**: duas faíscas seguidas num só aviso |
+| 3 | Servidor Sombrio | 38 | Rajada e **Reparo**: recupera vida se não for interrompido por um ataque |
+
 ![Ajuda do duelo com os quatro sinais: concentrar, lançar, escudo e café](docs/img/spell-tutorial.png)
 
 > **Protótipo.** As regras e os números deste jogo ainda estão sendo ajustados. O equilíbrio foi calibrado com bots que imitam o tempo de reação humano e com uma rodada de calibração em câmera real (veja [Ferramentas](#ferramentas)); ainda falta jogo de verdade com mais gente.

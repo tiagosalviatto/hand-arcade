@@ -109,7 +109,7 @@ export const END_BUTTONS = {
   exit: { x: BTN_X0 + BTN_W + BTN_GAP, y: BTN_Y, w: BTN_W, h: BTN_H },
 };
 
-export function endScreen(g, ctx, hand, { title = '', lines = [] } = {}) {
+export function endScreen(g, ctx, hand, { title = '', lines = [], againLabel = 'Jogar de novo' } = {}) {
   // dim the game behind the dialog
   g.fillStyle = 'rgba(0,0,0,0.45)';
   g.fillRect(0, 0, CANVAS_W, CANVAS_H);
@@ -121,7 +121,7 @@ export function endScreen(g, ctx, hand, { title = '', lines = [] } = {}) {
   });
   const hotAgain = hit(hand, END_BUTTONS.again.x, END_BUTTONS.again.y, END_BUTTONS.again.w, END_BUTTONS.again.h);
   const hotExit = hit(hand, END_BUTTONS.exit.x, END_BUTTONS.exit.y, END_BUTTONS.exit.w, END_BUTTONS.exit.h);
-  button(g, END_BUTTONS.again.x, END_BUTTONS.again.y, END_BUTTONS.again.w, END_BUTTONS.again.h, 'Jogar de novo', { hot: hotAgain });
+  button(g, END_BUTTONS.again.x, END_BUTTONS.again.y, END_BUTTONS.again.w, END_BUTTONS.again.h, againLabel, { hot: hotAgain });
   button(g, END_BUTTONS.exit.x, END_BUTTONS.exit.y, END_BUTTONS.exit.w, END_BUTTONS.exit.h, 'Sair', { hot: hotExit });
 }
 

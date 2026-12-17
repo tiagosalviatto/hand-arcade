@@ -2,7 +2,10 @@
 //   node tools/spell-bots.mjs                 table of win rate / fight length for every strategy, seeds 1-50
 //   node tools/spell-bots.mjs --seeds=100     more seeds
 //   node tools/spell-bots.mjs --rows='anticip|spam'     only the strategies whose name matches
-//   TUNE='{"printerHp":18}' node tools/spell-bots.mjs   override TUNING values (shallow)
+//   node tools/spell-bots.mjs --stage=2       the same against villain 2 (monitor); --stage=3 the server (default 1, the printer)
+//   TUNE='{"printerHp":18}' node tools/spell-bots.mjs   override TUNING values (shallow), before the fight
+//   VTUNE='{"idleGap":{"calm":1}}' node tools/spell-bots.mjs --stage=2   merge into the chosen villain's own tuning
+//                                             (villain tuning is laid over TUNING, so TUNE cannot change a key the villain sets)
 //
 // A bot is a DECISION (game.info -> the sign it wants: 'none' | 'gather' | 'cast' | 'ward' | 'mend') wrapped by a
 // HUMAN MODEL that turns decisions into the hand the game sees. The model comes from a real calibration run
@@ -16,7 +19,7 @@
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import * as spell from '../src/games/spell.js';
-import { SKIP_BTN } from '../src/games/spell/layout.js';
+import { VILLAINS } from '../src/games/spell/villains.js';
 import { makeHand, emptyHand, fakeCtx, seededRng } from '../tests/helpers.mjs';
 
 const { TUNING } = spell;
@@ -29,7 +32,10 @@ const POSE = { gather: mk('fist'), ward: mk('palm'), cast: mk('point'), mend: mk
 const NONE = emptyHand();
 
 const shotOf = (i) => i.projectiles.find((p) => p.owner === 'printer');
-const tellOf = (i) => i.printerState === 'spark' || i.printerState === 'blast';
+// A tell is any wind-up of an attack. A burst counts for its whole length (windup AND the gaps between its sparks), so a
+// bot that wards at the tell keeps the ward up until the last spark has been launched, and the shot in flight keeps
+// it up until that one has landed.
+const tellOf = (i) => i.printerState === 'spark' || i.printerState === 'blast' || i.printerState === 'burst';
 
 function makeRnd(seed) {
   let a = seed >>> 0;
@@ -105,12 +111,14 @@ function human({ castAt = 3, defence = 'anticipate', sparkOnly = false, timed = 
     const shot = shotOf(i);
     let threat = defence === 'anticipate' ? tellOf(i) || shot : defence === 'react' ? shot : false;
     if (threat && timed != null) {
-      const remaining = shot ? shot.left : i.printerTimer + TUNING.printerFlight;
-      if (remaining > TUNING.perfectWindow + timed) threat = false;
+      const tn = i.tuning;
+      // the burst's later sparks are still ahead while it winds up or waits between sparks: aim at the NEXT one
+      const remaining = shot ? shot.left : i.printerTimer + tn.printerFlight;
+      if (remaining > tn.perfectWindow + timed) threat = false;
     }
     if (threat && !i.wardBroken) return 'ward';
     const ps = i.printerState;
-    if (ps === 'gather') return 'cast';
+    if (ps === 'gather' || ps === 'repair') return 'cast';   // a hit interrupts both a gathering and a repairing villain
     if (i.playerHp <= 2 && i.coffees > 0 && !shot && (ps === 'idle' || ps === 'stun')) return 'mend';
     if (i.playerAction !== 'free' && i.playerAction !== 'recover') return 'none';
     if (sparkOnly) return ps === 'ward' ? 'none' : 'cast';
@@ -152,13 +160,12 @@ for (const sw of [0.8, 1.1, 1.4]) {
 
 // ---- simulation ----
 
-export function playFight(makeStrategy, seed, maxSec = 600) {
+// opts.stage: 0-based villain (0 printer, 1 monitor, 2 server), through game.startStage (no tutorial, no select).
+export function playFight(makeStrategy, seed, maxSec = 600, opts = {}) {
   const ctx = fakeCtx({ rng: seededRng(seed) });
   const game = spell.createGame(ctx);
-  game.start();
-  const b = SKIP_BTN;
-  game.update(DT, makeHand({ present: true, x: (b.x + b.w / 2) / 1280, y: (b.y + b.h / 2) / 720, pinch: true, pinchStart: true }));
-  for (let i = 0; i < Math.round((TUNING.introTime + 0.05) / DT); i++) game.update(DT, NONE);
+  game.startStage(opts.stage || 0);
+  for (let i = 0; i < Math.round((game.info.tuning.introTime + 0.05) / DT); i++) game.update(DT, NONE);
   const strat = makeStrategy();
   let t = 0;
   let shots = 0;
@@ -185,14 +192,21 @@ function main() {
   const arg = process.argv.find((a) => a.startsWith('--seeds='));
   const n = arg ? Number(arg.slice(8)) : 50;
   const seeds = Array.from({ length: n }, (_, i) => i + 1);
-  console.log(`seeds 1-${n}`);
-  console.log(JSON.stringify(Object.fromEntries(Object.entries(TUNING).filter(([k]) => k !== 'weights'))));
+  const stArg = process.argv.find((a) => a.startsWith('--stage='));
+  const stageNo = stArg ? Number(stArg.slice(8)) : 1;
+  if (!(stageNo >= 1 && stageNo <= VILLAINS.length)) throw new Error(`--stage must be 1..${VILLAINS.length}`);
+  const stage = stageNo - 1;
+  if (process.env.VTUNE) Object.assign(VILLAINS[stage].tuning, JSON.parse(process.env.VTUNE));
+  console.log(`stage ${stageNo} (${VILLAINS[stage].id}), seeds 1-${n}`);
+  const eff = { ...TUNING, ...VILLAINS[stage].tuning };
+  console.log(JSON.stringify(Object.fromEntries(Object.entries(eff).filter(([k]) => k !== 'weights'))));
+  console.log(JSON.stringify(eff.weights));
   console.log(`${'strategy'.padEnd(42)} ${'wins'.padStart(7)} ${'win%'.padStart(5)} ${'median s'.padStart(9)} ${'win med'.padStart(8)} ${'HP left'.padStart(8)} ${'perf/fight'.padStart(10)} ${'perf/shot'.padStart(9)} ${'absorb'.padStart(7)} ${'interr'.padStart(7)}`);
   const rowArg = process.argv.find((a) => a.startsWith('--rows='));
   const rowRe = rowArg ? new RegExp(rowArg.slice(7), 'i') : null;
   for (const [name, make] of Object.entries(S)) {
     if (rowRe && !rowRe.test(name)) continue;
-    const rs = seeds.map((s) => playFight(make, s));
+    const rs = seeds.map((s) => playFight(make, s, 600, { stage }));
     const wins = rs.filter((r) => r.win);
     const med = (a) => { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
     const avg = (a, k) => (a.length ? a.reduce((x, r) => x + r[k], 0) / a.length : 0);

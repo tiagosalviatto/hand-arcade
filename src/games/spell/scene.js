@@ -9,6 +9,7 @@ import {
   HAND_TIP, HAND_HIT, LABEL, LOCK, MEND, BROKEN, W, H,
 } from './layout.js';
 import { SIGNS } from './text.js';
+import { rigFor } from './rigs/index.js';
 
 // A sign that has been read for less than this long (a stray read on the way between two signs) shows no label,
 // no commit glow and no tint: it must cost nothing visible.
@@ -16,6 +17,8 @@ export const SIGN_SHOW_AFTER = 0.3;
 
 export const PLAYER_LV = ['#6fd8ff', '#6fd8ff', '#c070ff', '#ffd040'];   // by charge level 0..3
 export const PRINTER_LV = ['#b060ff', '#b060ff', '#ff9a20', '#ff3a30'];
+export const BURST_COLOR = '#38e0ff';      // the burst tell (cold cyan: a spark is orange, a blast purple to red)
+export const REPAIR_COLOR = '#58e070';     // the repair
 const NO_FINGERS = [];
 
 // ---------------------------------------------------------------- room
@@ -173,11 +176,61 @@ function drawPrinterWard(g, S) {
   g.restore();
 }
 
+// Burst tell: a ring of small cyan orbs spinning fast around the mouth, one per shot still to fire (at least
+// two), pulsing faster as the wind-up ends. Nothing like the single orange spark.
+function drawBurstOrbs(g, S, snap, k) {
+  const t = S.clock;
+  const n = Math.max(2, Math.min(5, Math.round(snap.burstLeft || 0) || 2));
+  const cx = MOUTH.x - 44;
+  const cy = MOUTH.y - 40;
+  const r = 22 + 10 * k;
+  glow(g, cx, cy, 70 + 50 * k, BURST_COLOR, 0.35 + 0.4 * k);
+  for (let i = 0; i < n; i++) {
+    const a = t * (9 + 8 * k) + (i / n) * Math.PI * 2;
+    const x = cx + Math.cos(a) * r;
+    const y = cy + Math.sin(a) * r * 0.8;
+    glow(g, x, y, 26, BURST_COLOR, 0.7);
+    disc(g, x, y, 5 + 3 * k, '#e8ffff', BURST_COLOR, 2);
+  }
+  disc(g, cx, cy, 4 + 5 * k, '#ffffff', null);
+}
+
+// Repair: a green progress ring around the villain and small plus signs drifting up.
+function drawRepairFx(g, S, snap) {
+  const st = snap.printerState;
+  const t = S.clock;
+  if (st === 'repair') {
+    const k = clamp01(1 - (snap.printerTimer || 0) / Math.max(0.01, snap.printerTotal || 1));
+    g.save();
+    g.globalAlpha = 0.85;
+    arc(g, PX, PY, 236, 0, Math.PI * 2, 'rgba(10,30,14,0.5)', 14, 'butt');
+    arc(g, PX, PY, 236, -Math.PI / 2, -Math.PI / 2 + k * Math.PI * 2, REPAIR_COLOR, 10, 'butt');
+    g.restore();
+    for (let i = 0; i < 6; i++) {
+      const ph = (t * 0.7 + hash(i + 21)) % 1;
+      const x = PX - 150 + hash(i + 3) * 300;
+      const y = PY + 120 - ph * 300;
+      const sz = 12 + 8 * hash(i + 8);
+      g.save();
+      g.globalAlpha = Math.sin(ph * Math.PI) * 0.9;
+      px(g, '#10301a', x - sz / 2 - 2, y - 3, sz + 4, 10);
+      px(g, '#10301a', x - 3, y - sz / 2 - 2, 10, sz + 4);
+      px(g, REPAIR_COLOR, x - sz / 2, y - 1, sz, 6);
+      px(g, REPAIR_COLOR, x - 1, y - sz / 2, 6, sz);
+      g.restore();
+    }
+  }
+}
+
 function drawPrinterOrb(g, S, snap) {
   const st = snap.printerState;
-  const lv = snap.printerCharge;
+  const lv = snap.printerCharge || 0;
   const t = S.clock;
-  if (st === 'spark') {
+  if (st === 'burst') {
+    drawBurstOrbs(g, S, snap, clamp01(1 - (snap.printerTimer || 0) / Math.max(0.01, snap.printerTotal || 1)));
+  } else if (snap.burstLeft > 0) {
+    drawBurstOrbs(g, S, snap, 0.5);
+  } else if (st === 'spark') {
     const k = clamp01(1 - snap.printerTimer / Math.max(0.01, snap.printerTotal));
     const x = MOUTH.x - 36;
     const y = MOUTH.y - 34;
@@ -202,11 +255,12 @@ export function drawPrinterLayer(g, S, env, snap) {
   g.ellipse(PX, 506, 205, 22, 0, 0, Math.PI * 2);
   g.fill();
   g.restore();
-  env.drawPrinter(g, PX, PY, PS, S.pose);
+  rigFor(S.vil.id)(g, PX, PY, PS, S.pose);
   drawPrinterWard(g, S);
+  drawRepairFx(g, S, snap);
   drawPrinterOrb(g, S, snap);
   // charge pips, growing with each level
-  const lv = snap.printerCharge;
+  const lv = snap.printerCharge || 0;
   for (let i = 0; i < 3; i++) {
     pip(g, PRINTER_PIPS.x + (i - 1) * PRINTER_PIPS.dx, PRINTER_PIPS.y, i + 1, i < lv, S.pPipPop[i], S.clock, PRINTER_LV, 0.8);
   }
@@ -557,7 +611,7 @@ function printerPos(t, lift) {
 }
 
 export function drawProjectiles(g, S, env, snap) {
-  const list = snap.projectiles;
+  const list = snap.projectiles || [];
   for (let i = 0; i < list.length; i++) {
     const p = list[i];
     const t = clamp01(1 - p.left / Math.max(0.001, p.total));

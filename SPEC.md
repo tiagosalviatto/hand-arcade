@@ -184,3 +184,17 @@ reflects 1 and gives a charge; a level >= 2 blast breaks a normal ward (damage -
 gather / blast wind-up removes its charge; mood thresholds and idle gaps; AI weights with a fixed rng; ward weight 0 on
 cooldown; tutorial flow and skip; help freezes the fight; an idle player loses; a scripted sensible player wins; `update(0)`
 changes nothing; draw never throws in any phase with `fakeG()`; no clock / Math.random; end-screen actions.
+
+### Section 4 — rebalance after bot runs (these values override the ones above)
+
+Bot runs (`node tools/spell-bots.mjs`, 50 seeds) showed the first numbers were broken: spamming faíscas won 86% of fights and
+concentrating never paid. Shipped values and rules now:
+
+- `printerHp` 16; `sparkRecover` 1.2; `spellDamage` 2 / 3 / 6; `printerFlight` 0.6; `perfectWindow` 0.55; `printerWardCooldown` 1.5.
+- **Absorvido**: a player faísca that lands on the printer's ward gives the printer +1 charge (a level-1 feitiço is only blocked).
+- AI reading: >= 2 faíscas from the player in the last 3 s -> the printer chooses `ward` (same `readChance`, skipped on cooldown).
+- **Perfect ward** = the ward went up after the printer's projectile left it; a ward already held from the wind-up is a normal block.
+- **Gather grace**: partial concentration survives up to 1.0 s of `ward` / `none`, so concentrate -> block -> concentrate continues.
+- Result (bots, not humans): spark spam 22%, charging without defence 0%, a reactive player with 0.30 s lag who concentrates to 3
+  wins ~100% in ~23 s, the same player with 0.45 s lag 22%; pure turtle and idle 0%.
+  The outcome is very sensitive to `printerFlight` versus the player's real reaction + recognition delay: tune it with real play.

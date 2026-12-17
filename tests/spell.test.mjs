@@ -8,15 +8,30 @@ import { poseHand, placeHand, drawHandGhost } from '../src/ui/ghost.js';
 import { SIGNS, SIGN_ORDER } from '../src/games/spell/text.js';
 import { SKIP_BTN, HELP_BTN } from '../src/games/spell/layout.js';
 import { emptyHand, makeHand, fakeCtx, fakeG, fixedRng, seededRng, run } from './helpers.mjs';
+import { STRATEGIES, playFight as botFight } from '../tools/spell-bots.mjs';
 
 const { TUNING, readSign, moodFor, idleGapFor, aiWeights, pickWeighted } = spell;
 const DT = 1 / 60;
 const NONE = emptyHand();
 const BASE = JSON.parse(JSON.stringify(TUNING));
 
-beforeEach(() => {
-  Object.assign(TUNING, JSON.parse(JSON.stringify(BASE)));
+// The mechanics tests below were written against the numbers of SPEC.md section 4 and run with them by default.
+// The numbers the game ships with were rebalanced afterwards (see TUNING in spell.js and tools/spell-bots.mjs);
+// tests that want them call shipped(). Rules that only exist after the rebalance are switched on explicitly.
+const SPEC_NUMBERS = {
+  printerHp: 12, sparkRecover: 0.5, spellDamage: [2, 4, 7], perfectWindow: 0.35, printerFlight: 0.45,
+  printerWardCooldown: 2.5, gatherGrace: 0, absorbCharge: 0, sparkReadCount: 1e9,
+};
+const clone = (o) => JSON.parse(JSON.stringify(o));
+
+function shipped() {
+  Object.assign(TUNING, clone(BASE));
   TUNING.endGuard = 0; // the end-screen guard has its own test
+}
+
+beforeEach(() => {
+  shipped();
+  Object.assign(TUNING, clone(SPEC_NUMBERS));
 });
 
 // ---------------------------------------------------------------- helpers
@@ -742,6 +757,7 @@ test('help: pinch on "?" freezes the fight, any pinch resumes', () => {
 const STEPS_MAX = 60 * 240;
 
 function playFight(handFn, seed, max = STEPS_MAX) {
+  shipped();
   const ctx = fakeCtx({ rng: seededRng(seed) });
   const game = spell.createGame(ctx);
   game.start();
@@ -756,7 +772,7 @@ test('an idle player (no hand) loses', () => {
     assert.equal(game.state.phase, 'over');
     assert.equal(game.state.winner, 'printer');
     assert.equal(game.state.playerHp, 0);
-    assert.equal(game.state.printerHp, 12);
+    assert.equal(game.state.printerHp, TUNING.printerHp);
   }
 });
 
@@ -843,6 +859,7 @@ test('update with a missing hand does not throw', () => {
 // ---------------------------------------------------------------- end screen
 
 test('end screen: "Jogar de novo" restarts (no tutorial), "Sair" exits, the guard ignores early pinches', () => {
+  shipped();
   TUNING.endGuard = 0.5;
   const ctx = fakeCtx({ kit, rng: seededRng(1) });
   const game = spell.createGame(ctx);
@@ -860,7 +877,7 @@ test('end screen: "Jogar de novo" restarts (no tutorial), "Sair" exits, the guar
   game.update(DT, again);
   assert.equal(game.state.phase, 'intro');
   assert.equal(game.state.playerHp, 5);
-  assert.equal(game.state.printerHp, 12);
+  assert.equal(game.state.printerHp, TUNING.printerHp);
   assert.equal(game.state.winner, null);
   assert.equal(game.state.charge, 0);
   assert.equal(game.state.coffees, 2);
@@ -869,6 +886,7 @@ test('end screen: "Jogar de novo" restarts (no tutorial), "Sair" exits, the guar
 });
 
 test('a won fight shows the win end screen text', () => {
+  shipped();
   const calls = [];
   const ctx = fakeCtx({ rng: seededRng(5) });
   ctx.kit = { ...ctx.kit, endScreen(g, c, hand, o) { calls.push(o.title); } };
@@ -896,6 +914,7 @@ function realGhostCtx(opts = {}) {
 }
 
 test('draw never throws, in any phase, with fakeG (fake ghost, real ghost, real kit)', () => {
+  shipped();
   for (const mode of ['fake', 'real']) {
     const ctx = mode === 'fake' ? fakeCtx({ rng: seededRng(2) }) : realGhostCtx({ kit, rng: seededRng(2) });
     const game = spell.createGame(ctx);
@@ -1089,4 +1108,164 @@ test('the game is registered in the room', async () => {
   const games = await import('../src/games/index.js');
   assert.ok(games.findGame('spell'));
   assert.equal(games.findGame('spell').meta.title, 'Duelo de Feitiços');
+});
+
+// ---------------------------------------------------------------- the rebalance (numbers and rules added after the first prototype)
+
+test('shipped numbers: the rebalance of SPEC section 4', () => {
+  shipped();
+  assert.equal(TUNING.printerHp, 16);
+  assert.equal(TUNING.sparkRecover, 1.2);
+  assert.deepEqual(TUNING.spellDamage, [2, 3, 6]);
+  assert.equal(TUNING.printerFlight, 0.6);
+  assert.equal(TUNING.perfectWindow, 0.55);
+  assert.ok(TUNING.perfectWindow < TUNING.printerFlight, 'the perfect window is just under the flight time');
+  assert.equal(TUNING.printerWardCooldown, 1.5);
+  assert.equal(TUNING.gatherGrace, 1.0);
+  assert.equal(TUNING.absorbCharge, 1);
+  assert.equal(TUNING.sparkReadCount, 2);
+  assert.equal(TUNING.sparkReadWindow, 3.0);
+  // convex damage: each level adds more than the one before
+  const d = TUNING.spellDamage;
+  assert.ok(d[1] - d[0] < d[2] - d[1]);
+});
+
+test('perfect ward after the rebalance: raised after the shot LEFT the printer = perfect; held since the wind-up = normal', () => {
+  shipped();
+  const tuning = { idleGap: { calm: 0.4, angry: 0.4, furious: 0.4 }, sparkReadCount: 1e9 };
+  // reactive: palm when the shot appears
+  const a = setup({ rng: [0.5], tuning });
+  loop(a.game, NONE, (i) => printerShot(i), 10);
+  loop(a.game, PALM, (i) => i.projectiles.length === 0, 2);
+  assert.equal(a.game.state.playerHp, 5);
+  assert.equal(a.game.state.printerHp, TUNING.printerHp - 1, 'reflected');
+  assert.equal(a.game.state.charge, 1);
+  // anticipating: palm from the wind-up on
+  const b = setup({ rng: [0.5], tuning });
+  loop(b.game, NONE, (i) => i.printerState === 'spark', 10);
+  loop(b.game, PALM, (i) => printerShot(i), 3);
+  loop(b.game, PALM, (i) => i.projectiles.length === 0, 3);
+  assert.equal(b.game.state.playerHp, 5);
+  assert.equal(b.game.state.printerHp, TUNING.printerHp);
+  assert.equal(b.game.state.charge, 0);
+});
+
+test('a faisca that hits the printer ward is absorbed (+1 printer charge, "Absorvido!"); a level 1 feitico is only blocked', () => {
+  shipped();
+  const box = { v: 0.9 }; // ward
+  const { game, ctx } = setup({ rng: box, tuning: { idleRead: 1e9, sparkReadCount: 1e9, printerWardTime: 60, idleGap: { calm: 0.3, angry: 0.3, furious: 0.3 } } });
+  loop(game, NONE, (i) => i.printerState === 'ward', 5);
+  loop(game, POINT, (i) => i.projectiles.some((p) => p.owner === 'player'), 2);
+  loop(game, POINT, (i) => i.projectiles.length === 0, 2);
+  assert.equal(game.state.printerHp, TUNING.printerHp);
+  assert.equal(game.state.printerCharge, 1);
+  assert.equal(texts(ctx).filter((s) => s === 'Absorvido!').length, 1);
+  // a level 1 feitico: blocked, nothing absorbed
+  loop(game, NONE, (i) => i.playerAction === 'free' && i.sign === 'none', 5);
+  loop(game, FIST, (i) => i.charge >= 1, 6);
+  loop(game, NONE, (i) => i.sign === 'none', 1);
+  loop(game, POINT, (i) => i.projectiles.some((p) => p.owner === 'player' && p.kind === 'spell'), 3);
+  loop(game, POINT, (i) => i.projectiles.length === 0, 2);
+  assert.equal(game.state.printerHp, TUNING.printerHp);
+  assert.equal(game.state.printerCharge, 1, 'only a faisca is absorbed');
+  assert.equal(texts(ctx).filter((s) => s === 'Absorvido!').length, 1);
+  // absorption caps at 3
+  const cap = setup({ rng: { v: 0.9 }, tuning: { idleRead: 1e9, sparkReadCount: 1e9, printerWardTime: 60, absorbCharge: 5, idleGap: { calm: 0.3, angry: 0.3, furious: 0.3 } } });
+  loop(cap.game, NONE, (i) => i.printerState === 'ward', 5);
+  loop(cap.game, POINT, (i) => i.projectiles.some((p) => p.owner === 'player'), 2);
+  loop(cap.game, POINT, (i) => i.projectiles.length === 0, 2);
+  assert.equal(cap.game.state.printerCharge, 3);
+});
+
+test('partial gather progress survives a block for up to gatherGrace (1.0 s), then it is lost', () => {
+  shipped();
+  const g = setup({ quiet: true }).game;
+  run(g, 0.2 + 0.6, FIST);
+  assert.equal(g.state.charge, 0);
+  run(g, 0.2 + 0.5, PALM);      // block: 0.7 s waiting
+  run(g, 0.2 + 0.35, FIST);     // 0.9 s waiting in total, then it continues: 0.6 + 0.35 > ... charge at 1.0
+  assert.equal(g.state.charge, 0);
+  run(g, 0.1, FIST);
+  assert.equal(g.state.charge, 1, 'gather -> block -> gather continued instead of restarting');
+  // too long a pause loses the progress
+  const h = setup({ quiet: true }).game;
+  run(h, 0.2 + 0.6, FIST);
+  run(h, 1.3, PALM);
+  run(h, 0.2 + 0.5, FIST);
+  assert.equal(h.state.charge, 0);
+  run(h, 0.6, FIST);
+  assert.equal(h.state.charge, 1);
+  // another sign (a faisca) does not keep it
+  const k = setup({ quiet: true }).game;
+  run(k, 0.2 + 0.6, FIST);
+  run(k, 0.3, POINT);
+  run(k, 0.2, NONE);
+  run(k, 0.2 + 0.5, FIST);
+  assert.equal(k.state.charge, 0);
+});
+
+test('AI reading: two or more faiscas within 3 s are answered with the ward (when the roll passes and the ward is ready)', () => {
+  shipped();
+  const gap = { calm: 4.0, angry: 4.0, furious: 4.0 };
+  // rng 0.1: the roll (0.5 calm) passes; the plain weighted pick would be gather
+  const a = setup({ rng: [0.1], tuning: { idleRead: 1e9, idleGap: gap } });
+  run(a.game, 2.0, NONE);
+  run(a.game, 0.25, POINT);
+  run(a.game, 1.2, NONE);
+  run(a.game, 0.3, POINT);
+  loop(a.game, NONE, (i) => i.printerState !== 'idle', 3);
+  assert.equal(a.game.state.printerState, 'ward');
+  // a single faisca is not a pattern
+  const b = setup({ rng: [0.1], tuning: { idleRead: 1e9, idleGap: gap } });
+  run(b.game, 3.0, NONE);
+  run(b.game, 0.25, POINT);
+  loop(b.game, NONE, (i) => i.printerState !== 'idle', 3);
+  assert.equal(b.game.state.printerState, 'gather');
+  // the ward on cooldown is never chosen by the reading
+  const box = { v: 0.9 };
+  const c = setup({ rng: box, tuning: { idleRead: 1e9, printerWardTime: 0.3, printerWardCooldown: 50, idleGap: { calm: 0.3, angry: 0.3, furious: 0.3 } } });
+  loop(c.game, NONE, (i) => i.printerState === 'ward', 5);
+  box.v = 0.1;
+  TUNING.idleGap = gap;
+  loop(c.game, NONE, (i) => i.printerState === 'idle' && i.printerWardCooldown > 0, 5);
+  run(c.game, 1.0, NONE);
+  run(c.game, 0.25, POINT);
+  run(c.game, 1.4, NONE);
+  run(c.game, 0.3, POINT);
+  loop(c.game, NONE, (i) => i.printerState !== 'idle', 6);
+  assert.equal(c.game.state.printerState, 'gather');
+});
+
+// Balance regression with the bots of tools/spell-bots.mjs (seeded, so deterministic).
+function rate(name, n = 50) {
+  shipped();
+  const rs = [];
+  for (let s = 1; s <= n; s++) rs.push(botFight(STRATEGIES[name], s));
+  const wins = rs.filter((r) => r.win).length;
+  const shots = rs.reduce((x, r) => x + r.shots, 0);
+  const perfect = rs.reduce((x, r) => x + r.perfect, 0);
+  const times = rs.map((r) => r.time).sort((a, b) => a - b);
+  return { wins: wins / n, median: times[Math.floor(n / 2)], perfectPerShot: perfect / Math.max(1, shots) };
+}
+
+test('balance: idle and pure turtle lose, spark-spam loses to the printer, no-defence charging loses', () => {
+  assert.equal(rate('idle').wins, 0);
+  assert.equal(rate('turtle').wins, 0);
+  assert.ok(rate('spark-spam (no defence)').wins <= 0.35, 'spark-spam wins too often');
+  assert.ok(rate('gather 3 -> cast (no defence)').wins <= 0.2);
+  assert.ok(rate('gather 2 -> cast (no defence)').wins <= 0.2);
+});
+
+test('balance: a human-like player (0.30 s lag) wins most fights in 25-50 s; perfect wards are reachable', () => {
+  const h = rate('human-like, lag 0.30 s', 100);
+  assert.ok(h.wins >= 0.55, `human-like win rate ${h.wins}`);
+  assert.ok(h.median >= 20 && h.median <= 50, `median length ${h.median}`);
+  assert.ok(h.perfectPerShot >= 0.33, `perfect wards per shot ${h.perfectPerShot}`);
+  assert.equal(rate('ideal bot (no lag, no misses)').wins, 1);
+});
+
+test('balance: charging with defence beats spark-only with defence', () => {
+  const charged = rate('human-like, lag 0.30 s').wins;
+  const sparks = rate('spark-only + defence, lag 0.30 s').wins;
+  assert.ok(charged > sparks + 0.3, `charged ${charged} vs sparks ${sparks}`);
 });

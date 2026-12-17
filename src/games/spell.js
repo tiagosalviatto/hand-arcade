@@ -21,33 +21,36 @@ export const TUNING = {
   coffees: 2,
   signHold: 0.2,            // a sign counts once it has been read continuously this long
   gatherTime: 1.0,          // Concentrar: seconds per charge level
+  gatherGrace: 1.0,         // partial gather progress survives this long while the sign is none/ward (then it is lost)
   flightTime: 0.35,         // flight of the player's projectiles (faisca and feitico)
   sparkDamage: 1,
-  sparkRecover: 0.5,
+  sparkRecover: 1.2,        // (spec 0.5; rebalanced: spark-spam must not beat the printer)
   castWindup: 0.6,
-  spellDamage: [2, 4, 7],   // by charge level 1 / 2 / 3
+  spellDamage: [2, 3, 6],   // by charge level 1 / 2 / 3 (spec 2/4/7; rebalanced, still convex: level 3 is the fast finisher)
   spellRecover: 0.7,
   wardStamina: 1.5,         // seconds of ward from full stamina
   wardDrain: 1,             // stamina per second while the ward is up
   wardRegen: 0.5,           // stamina per second while not warding (and not broken)
   wardBreakCooldown: 2.0,
-  perfectWindow: 0.35,      // ward up at most this long before the impact = perfect
+  perfectWindow: 0.55,      // ward up at most this long before the impact = perfect. Just under printerFlight: a ward raised
+                            // after the shot LEFT the printer is perfect, one already held during the wind-up is a normal block
   reflectDamage: 1,         // a perfect ward hurts the printer by this much
   wardBreakLevel: 2,        // a printer blast of at least this level breaks a non-perfect ward ...
   wardBreakReduction: 1,    // ... and deals its damage minus this (minimum 1)
   mendTime: 1.5,
   hitStun: 0.3,
   // ---- printer ----
-  printerHp: 12,
+  printerHp: 16,            // (spec 12; rebalanced for longer fights)
   printerGatherTime: 1.1,
   printerSparkWindup: 0.5,
-  printerFlight: 0.45,
+  printerFlight: 0.6,       // (spec 0.45)
   printerSparkDamage: 1,
   printerBlastWindup: 0.9,
   printerWardTime: 1.2,
-  printerWardCooldown: 2.5, // starts when its ward ends (or is broken)
+  printerWardCooldown: 1.5, // starts when its ward ends (or is broken) (spec 2.5)
   printerWardBreakLevel: 2, // a feitico of at least this level breaks the printer's ward
   printerStun: 0.4,
+  absorbCharge: 1,          // a player faisca that hits the printer's ward gives it this much charge ("Absorvido!")
   // ---- printer AI ----
   moodAngryHp: 8,           // HP <= this: angry
   moodFuriousHp: 4,         // HP <= this: furious
@@ -62,6 +65,8 @@ export const TUNING = {
   releaseChance: { calm: 0.3, angry: 0.45, furious: 0.6 },  // release a blast at each completed charge
   aiReaction: 0.5,          // a change in the player's behaviour must have lasted this long to be read
   idleRead: 2.0,            // player idle (no sign) for this long -> read as idle
+  sparkReadCount: 2,        // player fired at least this many faiscas ...
+  sparkReadWindow: 3.0,     // ... within this many seconds -> read as spamming: answer with ward
   wardRead: 1.0,            // player ward held for this long -> read as turtling
   // ---- flow ----
   tutorialHold: 0.6,
@@ -153,6 +158,8 @@ export function createGame(ctx) {
   let actionTotal = 0;
   let windupLevel = 0;
   let gatherProgress = 0;
+  let gatherIdle = 0;       // how long the partial gather progress has been waiting (sign none/ward)
+  let sparkTimes = [];      // fight clock of the player's recent faiscas
   let mendProgress = 0;
   let wardStamina = T.wardStamina;
   let wardBroken = false;
@@ -195,6 +202,8 @@ export function createGame(ctx) {
     actionTotal = 0;
     windupLevel = 0;
     gatherProgress = 0;
+    gatherIdle = 0;
+    sparkTimes = [];
     mendProgress = 0;
     wardStamina = T.wardStamina;
     wardBroken = false;
@@ -286,6 +295,7 @@ export function createGame(ctx) {
   // ---------------------------------------------------------------- player
 
   function launchPlayer(kind, level, damage) {
+    if (kind === 'spark') sparkTimes.push(clock);
     projectiles.push({ id: nextId++, owner: 'player', kind, level, damage, total: T.flightTime, left: T.flightTime });
     ev('launch', { owner: 'player', kind, level, damage, flight: T.flightTime });
   }
@@ -336,6 +346,7 @@ export function createGame(ctx) {
     charge = 0;
     windupLevel = 0;
     gatherProgress = 0;
+    gatherIdle = 0;
     mendProgress = 0;
     const keep = action === 'recover' || action === 'stun' ? actionTimer : 0;
     action = 'stun';
@@ -360,9 +371,15 @@ export function createGame(ctx) {
         play('charge');
         ev('charge', { charge });
       }
+      gatherIdle = 0;
       if (charge >= T.maxCharge) gatherProgress = 0;
+    } else if (free && gatherProgress > 0 && charge < T.maxCharge && (committed === 'ward' || committed === 'none')) {
+      // gather -> block -> gather continues: the partial progress waits up to gatherGrace seconds
+      gatherIdle += d;
+      if (gatherIdle > T.gatherGrace + EPS) { gatherProgress = 0; gatherIdle = 0; }
     } else {
       gatherProgress = 0;
+      gatherIdle = 0;
     }
 
     // Escudo
@@ -445,7 +462,14 @@ export function createGame(ctx) {
 
   // What the printer does next. rng is called once for a read check (only if a reading applies and its
   // chance is rolled) and, when that did not decide, once for the weighted pick.
+  function recentSparks() {
+    let n = 0;
+    for (const t of sparkTimes) if (clock - t <= T.sparkReadWindow + EPS) n += 1;
+    return n;
+  }
+
   function playerReading() {
+    if (recentSparks() >= T.sparkReadCount && pWardCd <= EPS) return 'ward';
     if (committed === 'gather' && commitTime >= T.aiReaction) return 'spark';
     if (noneFor >= T.idleRead) return 'spark';
     if (wardUp && wardUpFor >= T.wardRead) return pCharge >= 2 ? 'blast' : 'gather';
@@ -517,7 +541,12 @@ export function createGame(ctx) {
         enterIdle();
       } else {
         play('block');
-        ev('printerBlock', { level });
+        const absorbed = level === 0 && T.absorbCharge > 0;
+        if (absorbed) {
+          pCharge = Math.min(T.maxCharge, pCharge + T.absorbCharge);
+          ev('printerCharge', { charge: pCharge });
+        }
+        ev('printerBlock', { level, absorbed });
         return;
       }
     }

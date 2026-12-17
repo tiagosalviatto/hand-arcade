@@ -39,6 +39,7 @@ export const TEXT = {
   helpResume: 'Faça o gesto de pinça para voltar ao duelo',
   outcomes: {
     blocked: 'Bloqueado!',
+    absorbed: 'Absorvido!',
     perfect: 'Escudo perfeito!',
     wardBroken: 'Escudo quebrado!',
     interrupted: 'Interrompido!',

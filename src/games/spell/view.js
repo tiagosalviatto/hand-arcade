@@ -150,12 +150,12 @@ export function createView(ctx, cfg) {
     }
   }
 
-  function onPrinterBlock() {
+  function onPrinterBlock({ absorbed }) {
     S.pBlockT = 0;
     fxc('ring', PX - 190, PY, { r0: 14, r1: 100, life: 0.35, color: '#cfe8ff', width: 6 });
     fxc('burst', PX - 190, PY, { count: 12, colors: ['#ffffff', '#e8dcb0'], speed: [120, 340], angle: Math.PI, spread: Math.PI, life: [0.2, 0.5], size: [3, 6], gravity: 500, shape: 'spark', blend: 'add' });
     fxc('shake', 0.1);
-    fxc('floatText', PX - 190, PY - 150, TEXT.outcomes.blocked, { color: '#cfe8ff', size: 34, life: 0.9, rise: 50 });
+    fxc('floatText', PX - 190, PY - 150, absorbed ? TEXT.outcomes.absorbed : TEXT.outcomes.blocked, { color: '#cfe8ff', size: 34, life: 0.9, rise: 50 });
   }
 
   function onPrinterWardBroken() {

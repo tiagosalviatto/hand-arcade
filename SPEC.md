@@ -94,3 +94,93 @@ an item does not cut; a fast swipe whose two sample points straddle an item (nei
 circle) still cuts it; cutting a memo adds a strike and no score; an uncut item falling out adds a strike;
 an uncut memo falling out does not; 3 strikes -> `over`; combo bonus; difficulty values at t=0, 45, 90, 120 s;
 end-screen actions; a 2-minute simulation at 60 updates/s with draw calls finishes in under 3 s in Node.
+
+---
+
+## 4. Duelo de Feitiços (`spell`) — PROTOTYPE of the free-form duel (mechanics first)
+
+Same opponent as section 2 (the possessed printer), new combat: nobody tells the player what to do. The player
+is free at any moment to concentrate, cast, shield or heal with four hand signs. The printer plays with the
+same verbs and announces them with its BODY (animation and sound), never with text naming the counter.
+Section 2 (`duel`) stays in the room unchanged so both can be compared.
+
+### Signs (`readSign(hand) -> 'gather' | 'cast' | 'ward' | 'mend' | 'none'`, exported, pure)
+
+| Sign | Hand | Read as |
+|---|---|---|
+| `gather` Concentrar | fist | `hand.pose === 'fist'` |
+| `ward` Escudo | open palm | `hand.pose === 'palm'` |
+| `mend` Café | thumb up | `hand.pose === 'thumb_up'` |
+| `cast` Lançar | index pointing | with landmarks: `hand.point.active` and pose not `fist`/`palm`/`thumb_up`; without landmarks (mouse): `hand.pose === 'point'` |
+
+No hand -> `none`. A sign is **committed** once it has been read continuously for `signHold` (0.2 s). All rules
+below use the committed sign. (The game keeps its own timer; do not rely on `poseHeld`, `cast` is not a pose.)
+
+### Player (HP 5, charge 0..3, ward stamina, 2 coffees)
+
+- **Concentrar**: while `gather` is committed and the player is free, every `gatherTime` (1.0 s) adds 1 charge (max 3).
+  Partial progress is kept only while the sign is held.
+- **Lançar**: fires on the moment `cast` becomes committed (an edge: to fire again the sign must drop and return).
+  - charge 0 -> **faísca**: projectile launched at once, flight `flightTime` (0.35 s), 1 damage, then `sparkRecover` (0.5 s) locked.
+  - charge 1/2/3 -> **feitiço**: wind-up `castWindup` (0.6 s), then projectile, damage 2 / 4 / 7, charge returns to 0,
+    then `spellRecover` (0.7 s) locked. Taking damage during the wind-up cancels it and the charge is lost.
+- **Escudo**: while `ward` is committed, the player is free and the ward is not broken, the ward is up and stamina
+  drains 1 per second from `wardStamina` (1.5 s). Not warding: regenerates `wardRegen` (0.5 per second). At 0 the ward
+  **breaks**: unusable for `wardBreakCooldown` (2.0 s), then stamina restarts full.
+  - A hit arriving on a ward: blocked, no damage.
+  - **Perfect ward**: the ward went up at most `perfectWindow` (0.35 s) before the impact -> blocked, the printer takes 1 damage (reflect), player +1 charge.
+  - A printer blast of level >= 2 **breaks** a non-perfect ward and deals its damage minus 1 (minimum 1).
+- **Café**: `mend` committed and held for `mendTime` (1.5 s) while free, HP < 5 and coffees left -> +1 HP, one coffee used.
+  Releasing the sign or being hit resets the progress.
+- **Being hit**: HP down, ALL charge lost, wind-up / coffee cancelled, `hitStun` (0.3 s) during which nothing can start.
+- While locked (wind-up, recover, stun) no other action starts; a ward cannot be raised during a wind-up.
+
+### Printer (HP 12, charge 0..3) — states `idle | gather | spark | blast | ward | stun`
+
+- `gather`: visible concentration, +1 charge per `printerGatherTime` (1.1 s).
+- `spark`: wind-up `printerSparkWindup` (0.5 s), then a projectile, flight `printerFlight` (0.45 s), 1 damage.
+- `blast` (needs charge >= 1): wind-up `printerBlastWindup` (0.9 s), projectile, damage = charge level (1 / 2 / 3), charge back to 0.
+- `ward`: tray shield up for `printerWardTime` (1.2 s), then unusable for `printerWardCooldown` (2.5 s). It blocks a faísca
+  and a level-1 feitiço. A feitiço of level >= 2 breaks it and deals full damage.
+- Hit while in `gather` or in a `blast` wind-up: interrupted, charge lost, `stun` `printerStun` (0.4 s).
+- Damage it takes otherwise: HP down, no interruption of a `spark` already winding up.
+
+The triangle: faísca interrupts concentration; a ward blocks faísca; a charged spell breaks a ward.
+
+### Printer AI (all randomness from `ctx.rng()`, one decision at the end of each action)
+
+- Three moods by printer HP: `calm` (HP > 8), `angry` (HP 5..8), `furious` (HP <= 4). Idle gap between actions
+  `1.0 / 0.7 / 0.45 s`.
+- Base weights (gather / spark / ward / blast when charged): calm `40/35/25` (+blast 50 when charge >= 2),
+  angry `35/45/20` (+blast 60 when charge >= 1), furious `25/55/20` (+blast 80 when charge >= 1). `ward` weight is 0 during its cooldown.
+- Partial reading of the player, checked at decision time, each with probability `readChance` `0.5 / 0.65 / 0.8` by mood:
+  player is concentrating or has been idle >= 2 s -> choose `spark`; player has held the ward for the last 1 s -> choose
+  `gather` (or `blast` if charged level >= 2).
+- While in `gather`, at each completed charge it re-decides: release (`blast`) with probability `0.3 / 0.45 / 0.6`
+  (always at charge 3), else keep gathering.
+- It never reacts faster than `aiReaction` (0.5 s) to a change in what the player does.
+
+### Phases, help and `state`
+
+- `tutorial` (only the first `start()` of a game instance; "Jogar de novo" skips it): four steps, each asks for one
+  sign held `tutorialHold` (0.6 s) and shows what it does; a "Pular" button (pinch) skips. Then `intro` (1.5 s) -> `fight` -> `over`.
+- A "?" help button (top-left, pinch): toggles phase `help`, which freezes the fight and shows the four signs. Pinch again resumes.
+- `state`: `{ phase, playerHp, printerHp, charge, wardStamina, wardBroken, wardUp, coffees, playerAction, sign,
+  printerState, printerCharge, mood, winner }` (`playerAction`: `'free' | 'windup' | 'recover' | 'stun'`; `winner`: `'player' | 'printer' | null`).
+- End: printer HP <= 0 -> `over`, winner `player`; player HP <= 0 -> `over`, winner `printer`. End screen and end guard as in every game.
+
+### On-screen feedback (mechanics need it to be playable; polish comes later)
+
+The player's live hand outline with: a ring showing the sign being read and the commit progress, charge pips, the ward
+stamina arc, the coffee count. The printer's intent is shown by the rig (existing `src/games/duel/printer.js` expressions:
+`charging` while gathering, `angry` for a spark wind-up, `enraged` for a blast wind-up, `open` for its ward, `hurt`/`dizzy`
+when interrupted) plus a growing glow per charge level. Projectiles are visible in flight so a perfect ward can be timed.
+
+Required tests (`tests/spell.test.mjs`): `readSign` table incl. mouse fallback and commit time; gather gives 1 charge per
+second up to 3; faísca does 1 damage and needs a fresh sign edge to repeat; spell damage 2/4/7 after the wind-up and charge
+resets; being hit loses charge and cancels a wind-up; ward blocks, drains, breaks, cools down and regenerates; perfect ward
+reflects 1 and gives a charge; a level >= 2 blast breaks a normal ward (damage - 1) but not a perfect one; coffee heals after
+1.5 s, max 2, cancelled by a hit; printer ward blocks faísca and level 1, breaks to level >= 2; interrupting the printer's
+gather / blast wind-up removes its charge; mood thresholds and idle gaps; AI weights with a fixed rng; ward weight 0 on
+cooldown; tutorial flow and skip; help freezes the fight; an idle player loses; a scripted sensible player wins; `update(0)`
+changes nothing; draw never throws in any phase with `fakeG()`; no clock / Math.random; end-screen actions.

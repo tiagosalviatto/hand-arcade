@@ -383,3 +383,13 @@ index/middle highlighted) and show clearly whether the blade is armed.
 - Reduced motion is handled inside `fx`; game-drawn full-screen flashes must go through `fx.flash` so the cap applies.
 - 60 fps: no per-frame allocation in hot loops where avoidable; cache gradients/offscreen art; no `shadowBlur` on large shapes.
 - Everything must run against `fakeG()` (never read properties back from `g`; it returns functions for unknown props).
+
+## v4 — spell duel prototype
+
+| Path | Owner |
+|---|---|
+| `src/games/spell.js`, `src/games/spell/*.js`, `tests/spell.test.mjs` | Game: Spell duel (SPEC.md section 4) |
+| `tools/calibra.html`, `tools/calibra.js` | Calibration tool |
+
+`meta = { id: 'spell', title: 'Duelo de Feitiços', icon: 'icon_duel' }`. The game may import (read-only) `src/games/duel/printer.js`
+and `src/fx/fx.js` (`ease`, `spring`). Everything else as in contracts v3 section 12.

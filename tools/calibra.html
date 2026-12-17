@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Calibração dos sinais de mão</title>
+  <link rel="stylesheet" href="calibra.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>Calibração dos sinais de mão</h1>
+    <p>
+      Mede, com a sua câmera, o quanto o rastreamento acerta e o quão rápido confirma os quatro sinais do
+      duelo de feitiços: <strong>Concentrar</strong> (punho), <strong>Lançar</strong> (indicador apontando),
+      <strong>Escudo</strong> (palma aberta) e <strong>Café</strong> (polegar para cima). Dura cerca de 2 minutos
+      e roda sozinho depois que você começa.
+    </p>
+    <p class="privacy">
+      A imagem da câmera não é mostrada e nada sai do navegador: só aparece o contorno da sua mão e números.
+      O resultado só vai a algum lugar se você copiar e colar.
+    </p>
+  </header>
+
+  <section id="intro">
+    <button id="startBtn" class="primary" type="button">Começar</button>
+    <button id="mouseBtn" type="button" hidden>Testar o fluxo com o mouse (não mede a câmera)</button>
+    <p id="msg" class="msg" role="status" aria-live="polite"></p>
+    <p class="tips">
+      Sente-se como você jogaria, com boa luz e a mão a uma distância em que o contorno apareça inteiro.
+      Use a mesma mão durante todo o teste.
+    </p>
+  </section>
+
+  <section id="stage" hidden>
+    <div id="promptBox" class="prompt">
+      <div id="blockLine" class="blockline"></div>
+      <div id="promptTitle" class="ptitle" aria-live="polite"></div>
+      <div id="promptSub" class="psub"></div>
+      <div class="barwrap" aria-hidden="true"><div id="bar" class="bar"></div></div>
+    </div>
+
+    <div class="canvaswrap"><canvas id="view" width="1280" height="720"></canvas></div>
+
+    <div class="progresswrap" aria-hidden="true"><div id="progress" class="progressbar"></div></div>
+
+    <div class="controls">
+      <button id="pauseBtn" type="button" disabled>Pausar</button>
+      <button id="skipBtn" type="button" disabled>Pular bloco</button>
+      <button id="restartBtn" type="button" disabled>Reiniciar teste</button>
+    </div>
+    <p id="mouseHelp" class="msg info" hidden>
+      Modo mouse: mova o mouse sobre o quadro e use as teclas 1 punho, 2 palma, 4 polegar, 5 apontar, 0 nada.
+      Serve só para testar o fluxo da página.
+    </p>
+
+    <h2>Leitura ao vivo</h2>
+    <dl class="readout">
+      <div><dt>Entrada</dt><dd id="inputKind">—</dd></div>
+      <div><dt>Pose</dt><dd id="roPose">—</dd></div>
+      <div><dt>Pose mantida</dt><dd id="roHeld">—</dd></div>
+      <div><dt>Indicador (point.active)</dt><dd id="roPoint">—</dd></div>
+      <div><dt>Pinça</dt><dd id="roPinch">—</dd></div>
+      <div><dt>Mãos rastreadas</dt><dd id="roHands">—</dd></div>
+      <div><dt>Sinal lido</dt><dd id="roRead">—</dd></div>
+      <div><dt>Sinal confirmado</dt><dd id="roCommitted">—</dd></div>
+      <div><dt>Quadros novos</dt><dd id="roFps">—</dd></div>
+      <div class="hidden"><dt>Modo</dt><dd id="roMode">—</dd></div>
+    </dl>
+  </section>
+
+  <section id="results" hidden>
+    <h2>Resultados</h2>
+    <div id="resultsBody"></div>
+    <h3>Copiar resultado</h3>
+    <p class="note">Copia um texto curto com todos os números acima (sem dados pessoais) para você colar na conversa.</p>
+    <div class="controls">
+      <button id="copyBtn" class="primary" type="button">Copiar resultado</button>
+      <button id="restartBtn2" type="button">Refazer o teste</button>
+    </div>
+    <p id="copyNote" class="msg info" role="status" aria-live="polite"></p>
+    <details id="reportDetails">
+      <summary>Ver o texto</summary>
+      <textarea id="reportText" rows="22" readonly spellcheck="false"></textarea>
+    </details>
+  </section>
+</main>
+<script type="module" src="calibra.js"></script>
+</body>
+</html>

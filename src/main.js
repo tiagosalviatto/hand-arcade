@@ -328,6 +328,7 @@ function boot() {
     if (!paused && pausedBefore) heldBase = hand.poseHeld;
     if (hand.poseHeld < heldBase) heldBase = 0;
     pausedBefore = paused;
+    ghost.setOverride(paused); // the player must see their own hand come back, even in games that draw it themselves
 
     const gameHand = heldBase > 0 ? { ...hand, poseHeld: hand.poseHeld - heldBase } : hand;
     if (wasOpen && !paused) lifecycle.update(gdt, gameHand);

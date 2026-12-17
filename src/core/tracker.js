@@ -183,6 +183,7 @@ function observePoint(s, t, raw, P, aspect, fresh, gap) {
   if (s.ext[1]) { tx = (tx + lm[12].x) / 2; ty = (ty + lm[12].y) / 2; }
   const rx = raw.x + (tx - cx) * aspect * OUTLINE_SCALE / CANVAS_ASPECT;
   const ry = raw.y + (ty - cy) * OUTLINE_SCALE;
+  if (!Number.isFinite(rx + ry)) return; // a malformed landmark must not poison the filter
   if (fresh) {
     s.ptx = newFilter();
     s.pty = newFilter();

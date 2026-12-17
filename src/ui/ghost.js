@@ -639,6 +639,7 @@ export function createGhostLayer({ W = 1280, H = 720 } = {}) {
   let have = false;        // pts holds a hand
   let lastPresent = false;
   let lastObserved = false;
+  let override = false;
   let gapT = 0;            // seconds since the hand was last observed
   let vis = 0;
   let showT = 0;           // explicit show(): seconds left
@@ -733,9 +734,9 @@ export function createGhostLayer({ W = 1280, H = 720 } = {}) {
       gapT = observed ? 0 : gapT + d;
       if (!present) autoT = 0;
 
-      if (mode === 'off') {
+      if (mode === 'off' && !override) {
         vis = 0;
-      } else if (mode === 'always') {
+      } else if (mode === 'always' || override) {
         vis = Math.min(1, vis + FADE_IN * d);
       } else if (present) {
         const force = showT > 0 || autoT > 0 || (hand.held && gapT >= RECONNECT_MIN) || stateHint !== 'ok';
@@ -754,13 +755,16 @@ export function createGhostLayer({ W = 1280, H = 720 } = {}) {
       if (Number.isFinite(seconds) && seconds > 0) showT = Math.max(showT, seconds);
     },
 
+    // The shell forces the outline on (pause overlay) even when a game turned the layer off.
+    setOverride(on) { override = !!on; },
+
     setMode(m) {
       if (m === 'auto' || m === 'always' || m === 'off') mode = m;
     },
 
     draw(g, hand, { state = 'ok', alpha = 1 } = {}) {
       stateHint = state === 'weak' || state === 'lost' ? state : 'ok';
-      if (!g || mode === 'off' || !have || vis <= 0.003) return;
+      if (!g || (mode === 'off' && !override) || !have || vis <= 0.003) return;
       const present = !!(hand && hand.present);
       // A hand that is gone always wears the lost style, whatever the caller says.
       drawOpts.state = present ? state : 'lost';

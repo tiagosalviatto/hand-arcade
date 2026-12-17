@@ -20,7 +20,11 @@ const BASE = JSON.parse(JSON.stringify(TUNING));
 // tests that want them call shipped(). Rules that only exist after the rebalance are switched on explicitly.
 const SPEC_NUMBERS = {
   printerHp: 12, sparkRecover: 0.5, spellDamage: [2, 4, 7], perfectWindow: 0.35, printerFlight: 0.45,
-  printerWardCooldown: 2.5, gatherGrace: 0, absorbCharge: 0, sparkReadCount: 1e9,
+  printerWardCooldown: 2.5, gatherGrace: 0, absorbCharge: 0, sparkReadCount: 1e9, mendGrace: 0, signDropGrace: 0,
+  gatherTime: 1.0, flightTime: 0.35, castWindup: 0.6, spellRecover: 0.7, wardStamina: 1.5, wardBreakCooldown: 2.0,
+  hitStun: 0.3, printerGatherTime: 1.1, printerSparkWindup: 0.5, printerBlastWindup: 0.9, printerWardTime: 1.2,
+  printerStun: 0.4, moodAngryHp: 8, moodFuriousHp: 4, idleGap: { calm: 1.0, angry: 0.7, furious: 0.45 },
+  aiReaction: 0.5, idleRead: 2.0, wardRead: 1.0,
 };
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
@@ -1112,22 +1116,29 @@ test('the game is registered in the room', async () => {
 
 // ---------------------------------------------------------------- the rebalance (numbers and rules added after the first prototype)
 
-test('shipped numbers: the rebalance of SPEC section 4', () => {
+test('shipped numbers: retuned to measured human timings (SPEC section 4 numbers are only the starting point)', () => {
   shipped();
-  assert.equal(TUNING.printerHp, 16);
+  assert.equal(TUNING.printerHp, 26);
+  assert.equal(TUNING.moodAngryHp, 13);
+  assert.equal(TUNING.moodFuriousHp, 6);
   assert.equal(TUNING.sparkRecover, 1.2);
-  assert.deepEqual(TUNING.spellDamage, [2, 3, 6]);
-  assert.equal(TUNING.printerFlight, 0.6);
-  assert.equal(TUNING.perfectWindow, 0.55);
-  assert.ok(TUNING.perfectWindow < TUNING.printerFlight, 'the perfect window is just under the flight time');
-  assert.equal(TUNING.printerWardCooldown, 1.5);
-  assert.equal(TUNING.gatherGrace, 1.0);
+  assert.equal(TUNING.gatherTime, 1.2);
+  assert.deepEqual(TUNING.spellDamage, [2, 4, 9]);
+  assert.equal(TUNING.printerSparkWindup, 1.0);
+  assert.equal(TUNING.printerBlastWindup, 1.4);
+  assert.equal(TUNING.printerFlight, 1.0);
+  assert.equal(TUNING.perfectWindow, 0.9);
+  assert.ok(TUNING.perfectWindow < TUNING.printerSparkWindup + TUNING.printerFlight, 'a ward held since the tell is a normal block');
+  assert.equal(TUNING.printerWardCooldown, 2.0);
+  assert.equal(TUNING.gatherGrace, 2.5);
+  assert.equal(TUNING.mendGrace, 0.6);
+  assert.equal(TUNING.signDropGrace, 0.15);
   assert.equal(TUNING.absorbCharge, 1);
   assert.equal(TUNING.sparkReadCount, 2);
-  assert.equal(TUNING.sparkReadWindow, 3.0);
-  // convex damage: each level adds more than the one before
+  assert.ok(TUNING.aiReaction >= 1.0, 'the AI never reacts faster than a human sign switch (~1 s)');
+  assert.ok(TUNING.printerSparkWindup >= 0.9 && TUNING.printerBlastWindup <= 1.5, 'tells long enough to react to');
   const d = TUNING.spellDamage;
-  assert.ok(d[1] - d[0] < d[2] - d[1]);
+  assert.ok(d[1] - d[0] < d[2] - d[1], 'convex damage');
 });
 
 test('perfect ward after the rebalance: raised after the shot LEFT the printer = perfect; held since the wind-up = normal', () => {
@@ -1177,30 +1188,31 @@ test('a faisca that hits the printer ward is absorbed (+1 printer charge, "Absor
   assert.equal(cap.game.state.printerCharge, 3);
 });
 
-test('partial gather progress survives a block for up to gatherGrace (1.0 s), then it is lost', () => {
+test('partial gather progress survives a block for up to gatherGrace, then it is lost', () => {
   shipped();
+  const G = TUNING.gatherTime;
   const g = setup({ quiet: true }).game;
-  run(g, 0.2 + 0.6, FIST);
+  run(g, 0.2 + 0.6 * G, FIST);
   assert.equal(g.state.charge, 0);
-  run(g, 0.2 + 0.5, PALM);      // block: 0.7 s waiting
-  run(g, 0.2 + 0.35, FIST);     // 0.9 s waiting in total, then it continues: 0.6 + 0.35 > ... charge at 1.0
+  run(g, 0.2 + 1.2, PALM);                  // a block: the progress waits
+  run(g, 0.2 + 0.3 * G, FIST);              // 0.9 G so far
   assert.equal(g.state.charge, 0);
-  run(g, 0.1, FIST);
+  run(g, 0.2 * G, FIST);
   assert.equal(g.state.charge, 1, 'gather -> block -> gather continued instead of restarting');
   // too long a pause loses the progress
   const h = setup({ quiet: true }).game;
-  run(h, 0.2 + 0.6, FIST);
-  run(h, 1.3, PALM);
-  run(h, 0.2 + 0.5, FIST);
+  run(h, 0.2 + 0.6 * G, FIST);
+  run(h, TUNING.gatherGrace + 0.6, PALM);
+  run(h, 0.2 + 0.6 * G, FIST);
   assert.equal(h.state.charge, 0);
-  run(h, 0.6, FIST);
+  run(h, 0.5 * G, FIST);
   assert.equal(h.state.charge, 1);
   // another sign (a faisca) does not keep it
   const k = setup({ quiet: true }).game;
-  run(k, 0.2 + 0.6, FIST);
+  run(k, 0.2 + 0.6 * G, FIST);
   run(k, 0.3, POINT);
   run(k, 0.2, NONE);
-  run(k, 0.2 + 0.5, FIST);
+  run(k, 0.2 + 0.5 * G, FIST);
   assert.equal(k.state.charge, 0);
 });
 
@@ -1236,7 +1248,7 @@ test('AI reading: two or more faiscas within 3 s are answered with the ward (whe
   assert.equal(c.game.state.printerState, 'gather');
 });
 
-// Balance regression with the bots of tools/spell-bots.mjs (seeded, so deterministic).
+// Balance regression with the bots of tools/spell-bots.mjs (human model of the calibration run; seeded, so deterministic).
 function rate(name, n = 50) {
   shipped();
   const rs = [];
@@ -1248,24 +1260,120 @@ function rate(name, n = 50) {
   return { wins: wins / n, median: times[Math.floor(n / 2)], perfectPerShot: perfect / Math.max(1, shots) };
 }
 
-test('balance: idle and pure turtle lose, spark-spam loses to the printer, no-defence charging loses', () => {
+test('balance: idle and pure turtle lose, spark-spam loses to the printer, charging without defence loses', () => {
   assert.equal(rate('idle').wins, 0);
   assert.equal(rate('turtle').wins, 0);
-  assert.ok(rate('spark-spam (no defence)').wins <= 0.35, 'spark-spam wins too often');
-  assert.ok(rate('gather 3 -> cast (no defence)').wins <= 0.2);
-  assert.ok(rate('gather 2 -> cast (no defence)').wins <= 0.2);
+  for (const sw of ['0.8', '1.1', '1.4']) {
+    assert.ok(rate(`spark-spam, no defence, switch ${sw} s`).wins <= 0.35, `spark-spam wins too often at switch ${sw}`);
+    assert.ok(rate(`gather 3 -> cast, no defence, switch ${sw} s`).wins <= 0.2, `undefended charging wins too often at switch ${sw}`);
+  }
+  assert.ok(rate('gather 2 -> cast, no defence, switch 1.1 s').wins <= 0.2);
 });
 
-test('balance: a human-like player (0.30 s lag) wins most fights in 25-50 s; perfect wards are reachable', () => {
-  const h = rate('human-like, lag 0.30 s', 100);
-  assert.ok(h.wins >= 0.55, `human-like win rate ${h.wins}`);
-  assert.ok(h.median >= 20 && h.median <= 50, `median length ${h.median}`);
-  assert.ok(h.perfectPerShot >= 0.33, `perfect wards per shot ${h.perfectPerShot}`);
-  assert.equal(rate('ideal bot (no lag, no misses)').wins, 1);
+test('balance: a human-like player (1.1 s per sign switch) wins 55-80% in 35-70 s; faster wins more, slower still wins some', () => {
+  const mid = rate('human anticipating, switch 1.1 s', 100);
+  assert.ok(mid.wins >= 0.55 && mid.wins <= 0.82, `switch 1.1 win rate ${mid.wins}`);
+  assert.ok(mid.median >= 35 && mid.median <= 70, `switch 1.1 median length ${mid.median}`);
+  assert.ok(mid.perfectPerShot >= 0.3 && mid.perfectPerShot <= 0.75, `perfect wards per shot ${mid.perfectPerShot}`);
+  const fast = rate('human anticipating, switch 0.8 s', 100);
+  assert.ok(fast.wins >= mid.wins + 0.05, `0.8 s (${fast.wins}) must win clearly more than 1.1 s (${mid.wins})`);
+  const slow = rate('human anticipating, switch 1.4 s', 100);
+  assert.ok(slow.wins >= 0.25 && slow.wins < mid.wins, `switch 1.4 win rate ${slow.wins}`);
 });
 
-test('balance: charging with defence beats spark-only with defence', () => {
-  const charged = rate('human-like, lag 0.30 s').wins;
-  const sparks = rate('spark-only + defence, lag 0.30 s').wins;
-  assert.ok(charged > sparks + 0.3, `charged ${charged} vs sparks ${sparks}`);
+test('balance: reacting only to the shot leaving is hopeless, anticipating the tell is the way; charging with defence beats spark-only', () => {
+  assert.ok(rate('human reacting to launch, switch 1.1 s').wins <= 0.1);
+  const charged = rate('human anticipating, switch 1.1 s').wins;
+  const sparks = rate('spark-only + defence, switch 1.1 s').wins;
+  assert.ok(charged > sparks + 0.2, `charged ${charged} vs sparks ${sparks}`);
+  assert.ok(rate('spark-only + defence, switch 0.8 s').wins < rate('human anticipating, switch 0.8 s').wins - 0.3);
+  assert.ok(rate('ideal (switch 0.2 s, times the window)').wins >= 0.9);
+});
+
+// ---------------------------------------------------------------- tolerance for the flaky tracker
+
+test('mendGrace: coffee progress waits for a flaky thumb, and a ward read meanwhile does not raise the ward', () => {
+  shipped();
+  const { game } = setup({ rng: [0.5], tuning: { idleGap: { calm: 0.5, angry: 0.5, furious: 0.5 }, sparkReadCount: 1e9 } });
+  loop(game, NONE, (i) => i.playerHp <= 3, 40);
+  TUNING.idleGap = { calm: 1e6, angry: 1e6, furious: 1e6 };
+  loop(game, NONE, (i) => i.printerState === 'idle' && i.printerTimer > 1e5 && i.projectiles.length === 0 && i.playerAction === 'free', 20);
+  const hp0 = game.state.playerHp;
+  const need = TUNING.mendTime;
+  // 0.6 of the time, a short loss of the thumb, the rest: healed without restarting
+  run(game, 0.2 + 0.5 * need, THUMB);
+  assert.equal(game.state.playerHp, hp0);
+  run(game, 0.3, NONE);
+  run(game, 0.2 + 0.3 * need, THUMB);
+  assert.equal(game.state.playerHp, hp0, 'not yet');
+  run(game, 0.15 * need + 0.05, THUMB);
+  assert.equal(game.state.playerHp, hp0 + 1, 'the progress paused instead of resetting');
+  // a long loss (> mendGrace) resets it
+  run(game, 0.2 + 0.4 * need, THUMB);
+  run(game, TUNING.mendGrace + 0.3, NONE);
+  assert.equal(game.info.mendProgress, 0);
+  // a ward read during the grace does not raise the ward nor drain stamina
+  run(game, 0.2 + 0.4 * need, THUMB);
+  assert.ok(game.info.mendProgress > 0.2);
+  run(game, 0.45, PALM);
+  assert.equal(game.state.wardUp, false);
+  assert.equal(game.state.wardStamina, TUNING.wardStamina);
+  run(game, 0.3, PALM);
+  assert.equal(game.state.wardUp, true, 'after the grace the ward rises');
+  assert.equal(game.info.mendProgress, 0);
+});
+
+test('signDropGrace: a committed sign survives a short dropout, a cast edge does not re-fire from it', () => {
+  shipped();
+  const { game } = setup({ quiet: true });
+  run(game, 0.3, POINT);
+  assert.equal(game.state.sign, 'cast');
+  assert.equal(game.info.projectiles.length, 1);
+  run(game, TUNING.sparkRecover + 0.2, POINT);
+  const shots = () => game.info.projectiles.length;
+  assert.equal(shots(), 0);
+  const hp = game.state.printerHp;
+  run(game, 0.1, NONE);                       // a 0.1 s dropout (< 0.15)
+  assert.equal(game.state.sign, 'cast', 'still committed');
+  run(game, 1.0, POINT);
+  assert.equal(shots() + (hp - game.state.printerHp), 0, 'no second cast from the dropout');
+  // a real release (> signDropGrace) lets the edge fire again
+  run(game, 0.4, NONE);
+  assert.equal(game.state.sign, 'none');
+  run(game, 0.3, POINT);
+  assert.equal(shots(), 1);
+  // another sign replaces it with no grace
+  const g2 = setup({ quiet: true }).game;
+  run(g2, 0.3, FIST);
+  assert.equal(g2.state.sign, 'gather');
+  run(g2, 0.05, PALM);
+  assert.equal(g2.state.sign, 'none');
+  run(g2, 0.2, PALM);
+  assert.equal(g2.state.sign, 'ward');
+  // a dropout does not interrupt the gathering
+  const g3 = setup({ quiet: true }).game;
+  run(g3, 0.2 + 0.5, FIST);
+  run(g3, 0.1, NONE);
+  run(g3, 0.1, FIST);
+  assert.equal(g3.state.sign, 'gather');
+});
+
+test('a stray gather on the way between two signs costs nothing visible (no label, no effects)', () => {
+  shipped();
+  const ctx = realGhostCtx({ kit, rng: seededRng(1) });
+  TUNING.idleGap = { calm: 1e6, angry: 1e6, furious: 1e6 };
+  const game = spell.createGame(ctx);
+  game.start();
+  toFight(game);
+  const rec = textRecorder();
+  const fxBefore = ctx.fx.log.length;
+  for (let i = 0; i < 18; i++) { game.update(DT, FIST); game.draw(rec.g); }   // 0.3 s of fist: committed at 0.2
+  assert.equal(game.state.sign, 'gather');
+  for (let i = 0; i < 6; i++) { game.update(DT, PALM); game.draw(rec.g); }
+  assert.ok(!rec.strings.includes(SIGNS.gather.name), 'no label for a gather that lasted under 0.3 s');
+  assert.equal(ctx.fx.log.length, fxBefore, 'no fx for it either');
+  // a held gather does show its label
+  const rec2 = textRecorder();
+  for (let i = 0; i < 60; i++) { game.update(DT, FIST); game.draw(rec2.g); }
+  assert.ok(rec2.strings.includes(SIGNS.gather.name));
 });

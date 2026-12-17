@@ -1,11 +1,18 @@
 // Balance bots for the spell duel (src/games/spell.js). Run from the project root:
 //   node tools/spell-bots.mjs                 table of win rate / fight length for every strategy, seeds 1-50
 //   node tools/spell-bots.mjs --seeds=100     more seeds
-//   node tools/spell-bots.mjs --rows='lag 0.30|spam'     only the strategies whose name matches
-//   TUNE='{"sparkRecover":0.9,"printerHp":14}' node tools/spell-bots.mjs     override TUNING values (shallow)
-// The bots only read game.info (the same picture the view gets) and answer with a HandState; the "lag"
-// variants see that picture N seconds late, like a human with a reaction time. Fights are simulated at 60 Hz
-// with fakeCtx and a seeded rng, so every number is reproducible.
+//   node tools/spell-bots.mjs --rows='anticip|spam'     only the strategies whose name matches
+//   TUNE='{"printerHp":18}' node tools/spell-bots.mjs   override TUNING values (shallow)
+//
+// A bot is a DECISION (game.info -> the sign it wants: 'none' | 'gather' | 'cast' | 'ward' | 'mend') wrapped by a
+// HUMAN MODEL that turns decisions into the hand the game sees. The model comes from a real calibration run
+// (webcam, 38.8 hand frames/s), see SPEC.md section 4:
+//   * a change of sign takes `switch` seconds from the decision to the COMMIT of the new sign (cue reading, moving
+//     the hand, the 0.2 s commit), redrawn per switch within +-25%; gather -> ward costs 1.5x;
+//   * leaving a sign (hand relaxes) takes 0.3 s, relaxing to nothing 0.25 s;
+//   * 8% of switches fail: the sign does not appear and the bot retries (another full switch time);
+//   * while holding `mend`, about 21% of the frames are read as `ward`, in bursts of 5-12 frames.
+// Fights run at 60 Hz with fakeCtx and a seeded rng, so every number is reproducible.
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import * as spell from '../src/games/spell.js';
@@ -18,96 +25,134 @@ if (process.env.TUNE) Object.assign(TUNING, JSON.parse(process.env.TUNE));
 
 const DT = 1 / 60;
 const mk = (pose) => makeHand({ present: true, x: 0.5, y: 0.5, pose, poseHeld: 1 });
-const FIST = mk('fist');
-const PALM = mk('palm');
-const POINT = mk('point');
-const THUMB = mk('thumb_up');
+const POSE = { gather: mk('fist'), ward: mk('palm'), cast: mk('point'), mend: mk('thumb_up'), none: mk('none') };
 const NONE = emptyHand();
 
 const shotOf = (i) => i.projectiles.find((p) => p.owner === 'printer');
+const tellOf = (i) => i.printerState === 'spark' || i.printerState === 'blast';
 
-// ---- strategies: factory () -> (info) -> hand ----
-
-const S = {};
-
-S.idle = () => () => NONE;
-S.turtle = () => () => PALM;
-S['spark-spam (no defence)'] = () => (i) => (i.playerAction === 'free' ? POINT : NONE);
-S['gather 3 -> cast (no defence)'] = () => (i) => (i.playerAction !== 'free' ? NONE : i.charge >= 3 ? POINT : FIST);
-S['gather 2 -> cast (no defence)'] = () => (i) => (i.playerAction !== 'free' ? NONE : i.charge >= 2 ? POINT : FIST);
-
-// Ideal player: wards the instant a shot leaves the printer (always perfect), never misses, no reaction time.
-S['ideal bot (no lag, no misses)'] = () => (i) => {
-  const t = shotOf(i);
-  if (t && !i.wardBroken && i.playerAction === 'free') return PALM;
-  if (t && i.wardUp) return PALM;
-  if (i.playerAction !== 'free') return NONE;
-  const ps = i.printerState;
-  if (ps === 'gather' || ps === 'blast') return POINT;
-  if (i.playerHp <= 2 && i.coffees > 0 && !t && ps === 'idle') return THUMB;
-  if (ps === 'ward') return i.charge >= 2 ? POINT : FIST;
-  if (ps === 'spark' || t) return NONE;
-  return i.charge >= 2 ? POINT : FIST;
-};
-
-// Human-like: blocks when it SEES a shot leave the printer, sparks a gathering printer or a blast wind-up,
-// gathers while it is safe, casts at `castAt` charge, drinks coffee when low and safe.
-// sparkOnly: never gathers, answers everything else with faiscas (but not into a ward).
-// miss: chance per printer shot that the player simply does not react to it (humans slip).
-const MISS = Number(process.env.MISS ?? 0.2);
-function human({ castAt = 3, sparkOnly = false } = {}) {
-  let a = 0x1234567;
-  const rnd = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-  let lastShot = 0;
-  let ignoring = false;
-  return (i) => {
-    const raw = shotOf(i);
-    if (raw && raw.id !== lastShot) { lastShot = raw.id; ignoring = rnd() < MISS; }
-    const t = raw && !ignoring ? raw : undefined;
-    if (t && !i.wardBroken && i.playerAction === 'free') return PALM;
-    if (t && i.wardUp) return PALM;
-    if (i.playerAction !== 'free') return NONE;
-    const ps = i.printerState;
-    if (ps === 'gather' || ps === 'blast') return POINT;
-    if (i.playerHp <= 2 && i.coffees > 0 && !t && (ps === 'idle' || ps === 'stun')) return THUMB;
-    if (sparkOnly) return ps === 'ward' ? NONE : POINT;
-    if (ps === 'ward') return FIST;
-    if (i.charge >= (ps === 'stun' ? Math.min(castAt, 2) : castAt)) return POINT;
-    return FIST;
+function makeRnd(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 
-// A human does not react in exactly the same time twice: every time a new printer shot appears the reaction
-// time is redrawn, uniformly within +-30% of `seconds` (own seeded generator, so runs are reproducible).
-function lagged(strategyFactory, seconds) {
+// ---- the human model ----
+
+export function humanize(decide, { switchSec = 1.1, fail = 0.08, jitter = 0.25, mendFlake = true, seed = 0x51ed } = {}) {
   return () => {
-    const strat = strategyFactory();
-    const q = [];
-    let a = 0x9e3779b9;
-    const rnd = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-    let frames = Math.round(seconds / DT);
-    let lastShot = 0;
-    return (i) => {
-      const sh = shotOf(i);
-      if (sh && sh.id !== lastShot) { lastShot = sh.id; frames = Math.round((seconds * (0.7 + 0.6 * rnd())) / DT); }
-      q.push(i);
-      if (q.length > 60) q.shift();
-      return strat(q[Math.max(0, q.length - 1 - frames)]);
+    const rnd = makeRnd(seed);
+    let intent = 'none';
+    let shown = 'none';
+    let lastSign = 'none';      // the last non-none sign that was shown (for the gather -> ward penalty)
+    let queue = [];             // [{ at, sign }] sorted by time
+    let burst = 0;
+    const switchTime = (from, to) => switchSec * (from === 'gather' && to === 'ward' ? 1.5 : 1) * (1 - jitter + 2 * jitter * rnd());
+    return (info) => {
+      const now = info.clock;
+      const want = decide(info);
+      if (want !== intent) {
+        intent = want;
+        queue = [];
+        if (want === 'none') {
+          if (shown !== 'none') queue.push({ at: now + 0.25, sign: 'none' });
+        } else if (want !== shown) {
+          const T = switchTime(lastSign, want);
+          if (shown !== 'none') queue.push({ at: now + 0.3, sign: 'none' });
+          queue.push({ at: now + Math.max(0.35, T - TUNING.signHold), sign: want, retry: T });
+        }
+      }
+      while (queue.length && queue[0].at <= now) {
+        const ev = queue.shift();
+        if (ev.sign !== 'none' && ev.retry != null && rnd() < fail) {
+          // the switch failed: nothing appears, the bot notices at once and tries again
+          const T = switchTime(lastSign, ev.sign);
+          queue.push({ at: now + Math.max(0.35, T - TUNING.signHold), sign: ev.sign, retry: T });
+          continue;
+        }
+        shown = ev.sign;
+        if (shown !== 'none') lastSign = shown;
+      }
+      if (shown === 'mend' && mendFlake) {
+        if (burst > 0) burst -= 1;
+        else if (rnd() < 0.031) burst = 5 + Math.floor(rnd() * 8);
+        if (burst > 0) return POSE.ward;
+      } else burst = 0;
+      return POSE[shown];
     };
   };
 }
 
-for (const lag of [0, 0.15, 0.3, 0.45]) {
-  S[`human-like, lag ${lag.toFixed(2)} s`] = lagged(() => human(), lag);
+// ---- decisions ----
+
+const D = {};
+
+D.spam = (i) => (i.playerAction === 'free' ? 'cast' : 'none');
+D.gather = (castAt) => (i) => (i.playerAction !== 'free' ? 'none' : i.charge >= castAt ? 'cast' : 'gather');
+
+// The human-like player: defends (ward), sparks a gathering printer, concentrates, casts at `castAt`, drinks coffee
+// when low and safe. `defence`: 'anticipate' starts raising the ward at the printer's wind-up (the tell),
+// 'react' only when the shot has left the printer, 'none' never. sparkOnly: never concentrates.
+// timed (seconds or null): the player knows the perfect window and waits with the ward until the impact is at most
+// perfectWindow + timed away (so the ward commits just inside the window instead of as early as possible).
+function human({ castAt = 3, defence = 'anticipate', sparkOnly = false, timed = null } = {}) {
+  return (i) => {
+    const shot = shotOf(i);
+    let threat = defence === 'anticipate' ? tellOf(i) || shot : defence === 'react' ? shot : false;
+    if (threat && timed != null) {
+      const remaining = shot ? shot.left : i.printerTimer + TUNING.printerFlight;
+      if (remaining > TUNING.perfectWindow + timed) threat = false;
+    }
+    if (threat && !i.wardBroken) return 'ward';
+    const ps = i.printerState;
+    if (ps === 'gather') return 'cast';
+    if (i.playerHp <= 2 && i.coffees > 0 && !shot && (ps === 'idle' || ps === 'stun')) return 'mend';
+    if (i.playerAction !== 'free' && i.playerAction !== 'recover') return 'none';
+    if (sparkOnly) return ps === 'ward' ? 'none' : 'cast';
+    if (ps === 'ward') return 'gather';
+    if (i.charge >= (ps === 'stun' ? Math.min(castAt, 2) : castAt)) return 'cast';
+    return 'gather';
+  };
 }
-S['human-like castAt 2, lag 0.30 s'] = lagged(() => human({ castAt: 2 }), 0.3);
-for (const lag of [0.15, 0.3, 0.45]) {
-  S[`spark-only + defence, lag ${lag.toFixed(2)} s`] = lagged(() => human({ sparkOnly: true }), lag);
+
+const S = {};
+const H = (decide, opts) => humanize(decide, opts);
+
+S.idle = () => () => NONE;
+S.turtle = () => () => POSE.ward;
+
+for (const sw of [0.8, 1.1, 1.4]) {
+  const tag = `switch ${sw.toFixed(1)} s`;
+  S[`spark-spam, no defence, ${tag}`] = H(D.spam, { switchSec: sw });
+  S[`gather 3 -> cast, no defence, ${tag}`] = H(D.gather(3), { switchSec: sw });
+}
+S['gather 2 -> cast, no defence, switch 1.1 s'] = H(D.gather(2), { switchSec: 1.1 });
+S['ideal (switch 0.2 s, times the window)'] = H(human({ timed: 0.3 }), { switchSec: 0.2, fail: 0, mendFlake: false });
+for (const sw of [0.8, 1.1, 1.4]) {
+  const tag = `switch ${sw.toFixed(1)} s`;
+  S[`human anticipating, ${tag}`] = H(human(), { switchSec: sw });
+}
+for (const sw of [0.8, 1.1, 1.4]) {
+  S[`human anticipating, times the window, switch ${sw.toFixed(1)} s`] = H(human({ timed: sw }), { switchSec: sw });
+}
+for (const sw of [0.8, 1.1, 1.4]) {
+  S[`human reacting to launch, switch ${sw.toFixed(1)} s`] = H(human({ defence: 'react' }), { switchSec: sw });
+}
+for (const sw of [0.8, 1.1, 1.4]) {
+  S[`human cast-at-2, switch ${sw.toFixed(1)} s`] = H(human({ castAt: 2 }), { switchSec: sw });
+}
+for (const sw of [0.8, 1.1, 1.4]) {
+  S[`spark-only + defence, switch ${sw.toFixed(1)} s`] = H(human({ sparkOnly: true }), { switchSec: sw });
 }
 
 // ---- simulation ----
 
-export function playFight(makeStrategy, seed, maxSec = 400) {
+export function playFight(makeStrategy, seed, maxSec = 600) {
   const ctx = fakeCtx({ rng: seededRng(seed) });
   const game = spell.createGame(ctx);
   game.start();
@@ -130,6 +175,7 @@ export function playFight(makeStrategy, seed, maxSec = 400) {
   return {
     win: game.state.winner === 'player', time: t, hp: game.state.playerHp,
     shots, perfect: count('Escudo perfeito!'), absorbed: count('Absorvido!'), interrupted: count('Interrompido!'),
+    broken: count('Escudo quebrado!'),
   };
 }
 
@@ -139,8 +185,9 @@ function main() {
   const arg = process.argv.find((a) => a.startsWith('--seeds='));
   const n = arg ? Number(arg.slice(8)) : 50;
   const seeds = Array.from({ length: n }, (_, i) => i + 1);
-  console.log(`seeds 1-${n}   printerHp ${TUNING.printerHp}  sparkRecover ${TUNING.sparkRecover}  printerFlight ${TUNING.printerFlight}  perfectWindow ${TUNING.perfectWindow}  gatherTime ${TUNING.gatherTime}  spellDamage ${JSON.stringify(TUNING.spellDamage)}  printerWardCooldown ${TUNING.printerWardCooldown}`);
-  console.log(`${'strategy'.padEnd(36)} ${'wins'.padStart(7)} ${'win%'.padStart(5)} ${'median s'.padStart(9)} ${'win med'.padStart(8)} ${'HP left'.padStart(8)} ${'perfect'.padStart(8)} ${'perf/shot'.padStart(9)} ${'absorb'.padStart(7)} ${'interr'.padStart(7)}`);
+  console.log(`seeds 1-${n}`);
+  console.log(JSON.stringify(Object.fromEntries(Object.entries(TUNING).filter(([k]) => k !== 'weights'))));
+  console.log(`${'strategy'.padEnd(42)} ${'wins'.padStart(7)} ${'win%'.padStart(5)} ${'median s'.padStart(9)} ${'win med'.padStart(8)} ${'HP left'.padStart(8)} ${'perf/fight'.padStart(10)} ${'perf/shot'.padStart(9)} ${'absorb'.padStart(7)} ${'interr'.padStart(7)}`);
   const rowArg = process.argv.find((a) => a.startsWith('--rows='));
   const rowRe = rowArg ? new RegExp(rowArg.slice(7), 'i') : null;
   for (const [name, make] of Object.entries(S)) {
@@ -150,7 +197,9 @@ function main() {
     const med = (a) => { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
     const avg = (a, k) => (a.length ? a.reduce((x, r) => x + r[k], 0) / a.length : 0);
     const f1 = (x) => (Number.isNaN(x) ? '-' : x.toFixed(1));
-    console.log(`${name.padEnd(36)} ${`${wins.length}/${n}`.padStart(7)} ${String(Math.round((100 * wins.length) / n)).padStart(5)} ${f1(med(rs.map((r) => r.time))).padStart(9)} ${f1(med(wins.map((r) => r.time))).padStart(8)} ${(wins.length ? avg(wins, 'hp').toFixed(1) : '-').padStart(8)} ${avg(rs, 'perfect').toFixed(1).padStart(8)} ${(rs.reduce((x, r) => x + r.perfect, 0) / Math.max(1, rs.reduce((x, r) => x + r.shots, 0))).toFixed(2).padStart(9)} ${avg(rs, 'absorbed').toFixed(1).padStart(7)} ${avg(rs, 'interrupted').toFixed(1).padStart(7)}`);
+    const shots = rs.reduce((x, r) => x + r.shots, 0);
+    const perf = rs.reduce((x, r) => x + r.perfect, 0);
+    console.log(`${name.padEnd(42)} ${`${wins.length}/${n}`.padStart(7)} ${String(Math.round((100 * wins.length) / n)).padStart(5)} ${f1(med(rs.map((r) => r.time))).padStart(9)} ${f1(med(wins.map((r) => r.time))).padStart(8)} ${(wins.length ? avg(wins, 'hp').toFixed(1) : '-').padStart(8)} ${avg(rs, 'perfect').toFixed(1).padStart(10)} ${(perf / Math.max(1, shots)).toFixed(2).padStart(9)} ${avg(rs, 'absorbed').toFixed(1).padStart(7)} ${avg(rs, 'interrupted').toFixed(1).padStart(7)}`);
   }
 }
 

@@ -10,6 +10,10 @@ import {
 } from './layout.js';
 import { SIGNS } from './text.js';
 
+// A sign that has been read for less than this long (a stray read on the way between two signs) shows no label,
+// no commit glow and no tint: it must cost nothing visible.
+export const SIGN_SHOW_AFTER = 0.3;
+
 export const PLAYER_LV = ['#6fd8ff', '#6fd8ff', '#c070ff', '#ffd040'];   // by charge level 0..3
 export const PRINTER_LV = ['#b060ff', '#b060ff', '#ff9a20', '#ff3a30'];
 const NO_FINGERS = [];
@@ -245,7 +249,7 @@ function handStyle(S, snap, o) {
     o.color = '#9aa4c0';
     o.alpha = S.handA * 0.7;
     o.glowStrength = 0.3;
-  } else if (sign !== 'none' && SIGNS[sign]) {
+  } else if (sign !== 'none' && SIGNS[sign] && snap.signAge >= SIGN_SHOW_AFTER) {
     o.color = SIGNS[sign].color;
     o.glowStrength = 1.1 + 0.2 * snap.charge * (sign === 'gather' ? 1 : 0);
   }
@@ -306,8 +310,10 @@ function drawSignRing(g, S, snap) {
   if (read === 'none' || !SIGNS[read]) return;
   const col = SIGNS[read].color;
   const committed = snap.sign === read;
+  const shown = snap.signAge >= SIGN_SHOW_AFTER;
   const frac = committed ? 1 : snap.signProgress;
   if (frac > 0.002) arc(g, cx, cy, RING_R, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2, col, 10);
+  if (!shown) return;
   if (committed) {
     g.save();
     g.globalCompositeOperation = 'lighter';

@@ -198,3 +198,20 @@ concentrating never paid. Shipped values and rules now:
 - Result (bots, not humans): spark spam 22%, charging without defence 0%, a reactive player with 0.30 s lag who concentrates to 3
   wins ~100% in ~23 s, the same player with 0.45 s lag 22%; pure turtle and idle 0%.
   The outcome is very sensitive to `printerFlight` versus the player's real reaction + recognition delay: tune it with real play.
+
+### Section 4 — retune to measured human timings (overrides everything above; `TUNING` in `src/games/spell.js` is authoritative)
+
+A calibration run with a real camera (tools/calibra.html) measured about 1.1 s from a cue to a new committed sign
+(fist -> palm 1.7 s median), thumb-up read as palm in 21% of frames, 9% dropout frames on `cast`. The game was retuned
+with bots that switch signs at 0.8 / 1.1 / 1.4 s (`node tools/spell-bots.mjs`):
+
+- Tells and flights: spark tell 1.0 s, blast tell 1.4 s, printer projectile flight 1.0 s; player flight 0.5 s, `castWindup` 0.9, `spellRecover` 1.0.
+- `perfectWindow` 0.9: perfect ward = "not raised too early" (raise it when you see the tell, not before); a ward held from before the tell is a normal block.
+- `printerHp` 26 (angry from 13, furious from 6), `spellDamage` 2 / 4 / 9, `gatherTime` 1.2, `gatherGrace` 2.5, `wardStamina` 3.0,
+  `wardBreakCooldown` 3.0, `hitStun` 0.5, idle gaps 1.2 / 0.9 / 0.6, `aiReaction` 1.0.
+- `mendGrace` 0.6: coffee progress pauses instead of resetting when the sign flickers; a `ward` read during the grace does not raise the ward.
+- `signDropGrace` 0.15: a committed sign survives short `none` dropouts; the `cast` edge does not re-fire from them.
+- A sign read for under 0.3 s shows no label or effect.
+- Bots (100 seeds): anticipating player 85% / 71% / 34% wins at 0.8 / 1.1 / 1.4 s, median fight ~49 s at 1.1 s; reacting only to the
+  projectile launch 12% / 0% / 0%; spark spam <= 3%; charging undefended <= 1%; turtle and idle 0%.
+  Known gap: at 1.4 s spark-only-with-defence (40%) edges out charged play (34%).

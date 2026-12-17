@@ -1,5 +1,13 @@
-// Pedra, Papel, Tesoura (rps): best of 3 against the computer. See SPEC.md section 1.
+// Pedra, Papel, Tesoura (rps): best of 3 against the computer. Rules: SPEC.md section 1. Look: CONTRACTS.md v3,
+// ported from the approved prototype proposta/mock/rps.js (player's hand outline, computer reveal, beats, reactions).
 import { emptyHand } from '../core/handstate.js';
+import { ease } from '../fx/fx.js';
+import {
+  P_CX, P_CY, PALM_Y, C_CX, CTR_X, CTR_Y, OUTLINE_STYLES, BURST_COLORS,
+  clamp, seg, lerp, createCosmeticRng,
+} from './rps/layout.js';
+import { createScene } from './rps/scene.js';
+import { createPlayerOutline } from './rps/outline.js';
 
 export const meta = { id: 'rps', title: 'Pedra, Papel, Tesoura', icon: 'icon_rps' };
 
@@ -12,13 +20,30 @@ export const TUNING = {
   revealTime: 2.0,       // s showing both moves and the round result
   winScore: 2,           // first to this many wins the match
   endGuard: 0.5,         // s after the match ends before the end-screen buttons accept a pinch
+  // ---- visuals (cosmetic only: none of these changes the rules)
+  beatLen: 0.7,          // s a countdown beat pump (hands dip and return) lasts
+  bobAmp: 40,            // px both hands dip on every countdown beat
+  numberPop: 0.12,       // s the countdown number takes to pop from 1.6x to 1x
+  captureHitStop: 0.08,  // s of hit-stop on the capture
+  revealPop: 0.14,       // s the computer's hand takes to slam in (1.5x -> 1x)
+  resolveDelay: 0.3,     // s after the capture until the round result lands (banner, pip, burst, shake)
+  outlineTau: 0.05,      // s, smoothing of the player's outline points
+  outlineFade: 8,        // outline visibility units per second (fade in / out)
+  palmTau: 0.25,         // s, smoothing of the measured palm length
+  outlinePalm: 106,      // px: palm length (wrist to middle knuckle) of the drawn outline; fits the player panel
+  chipTau: 0.04,         // s, smoothing of the "EU VEJO" chips
+  confettiEvery: 0.55,   // s between confetti volleys while the player has won the match
 };
 
 export const MOVES = ['fist', 'palm', 'victory']; // pedra, papel, tesoura
 
 const MOVE_NAME = { fist: 'Pedra', palm: 'Papel', victory: 'Tesoura' };
 const MOVE_SPRITE = { fist: 'hand_rock', palm: 'hand_paper', victory: 'hand_scissors' };
+const MOVE_VERB = { fist: 'quebra', palm: 'cobre', victory: 'corta' };
 const BEATS = { fist: 'victory', palm: 'fist', victory: 'palm' }; // key beats value
+const BEAT_WORDS = ['JO…', 'KEN…', 'PÔ!'];
+const BEAT_COLORS = ['#ffe84a', '#ffb84a', '#e8fff8'];
+const HL_VICTORY = ['index', 'middle'];
 
 // Result from the player's point of view.
 export function judge(playerMove, cpuMove) {
@@ -52,8 +77,17 @@ function detectedLabel(hand) {
   return 'pose desconhecida';
 }
 
+const NO_FX = {
+  burst() {}, ring() {}, flash() {}, shake() {}, hitStop() {}, floatText() {},
+};
+
 export function createGame(ctx) {
   const T = TUNING;
+  const fx = ctx.fx || NO_FX;
+  const scene = createScene(ctx);
+  const outline = createPlayerOutline(ctx, T);
+  const cosmetic = createCosmeticRng();
+
   let phase = 'intro';
   let timer = 0;
   let tick = 0; // index of the countdown number currently shown (0 = first)
@@ -67,6 +101,23 @@ export function createGame(ctx) {
   let last = null;
   let overTime = 0;
 
+  // visual-only state
+  let vt = 0;               // accumulated dt, drives every animation
+  let resolved = false;     // the round result of the current reveal has landed (fx fired)
+  let confettiT = 0;
+  const playerLit = [];     // per score pip: visual time it lights up (-1 = unlit)
+  const cpuLit = [];
+  const chipV = [0, 0, 0];  // smoothed "EU VEJO" chips
+  const chipOut = [0, 0, 0];
+  const compParams = { vt: 0, mood: 'focused', bob: 0, sprite: 'hand_rock', scale: 1, alpha: 1, dx: 0, dim: false };
+  const go = { state: 'ok', alpha: 1 }; // options for ctx.ghost.draw, reused
+
+  function resetPips() {
+    playerLit.length = 0;
+    cpuLit.length = 0;
+    for (let i = 0; i < T.winScore; i++) { playerLit.push(-1); cpuLit.push(-1); }
+  }
+
   function init() {
     phase = 'intro';
     timer = 0;
@@ -79,6 +130,18 @@ export function createGame(ctx) {
     lastResult = null;
     winner = null;
     overTime = 0;
+    vt = 0;
+    resolved = false;
+    confettiT = 0;
+    chipV[0] = chipV[1] = chipV[2] = 0;
+    outline.reset();
+    resetPips();
+  }
+
+  // ---------------------------------------------------------------- game logic (rules unchanged)
+
+  function beatFx() {
+    fx.ring(CTR_X, CTR_Y, { r0: 30, r1: 290, life: 0.5, color: '#ffffff', width: 7 });
   }
 
   function enterCountdown() {
@@ -88,7 +151,10 @@ export function createGame(ctx) {
     playerMove = null;
     cpuMove = null;
     lastResult = null;
+    resolved = false;
+    outline.unfreeze();
     ctx.sfx.play('countdown');
+    beatFx();
   }
 
   function readMove(hand) {
@@ -97,98 +163,385 @@ export function createGame(ctx) {
     if (!move) {
       phase = 'retry';
       timer = 0;
+      fx.flash('#ffbf3f', 0.2, 0.14);
+      fx.shake(0.22);
       return;
     }
     playerMove = move;
     cpuMove = pickCpuMove(ctx.rng);
     lastResult = judge(playerMove, cpuMove);
-    if (lastResult === 'win') playerScore += 1;
-    else if (lastResult === 'lose') cpuScore += 1;
+    if (lastResult === 'win') {
+      playerScore += 1;
+      playerLit[playerScore - 1] = vt + T.resolveDelay;
+    } else if (lastResult === 'lose') {
+      cpuScore += 1;
+      cpuLit[cpuScore - 1] = vt + T.resolveDelay;
+    }
     phase = 'reveal';
     timer = 0;
+    resolved = false;
+    outline.freeze();
     ctx.sfx.play(lastResult);
+    // the capture: a white flash, a beat of stillness, a ring around the captured hand
+    fx.flash('#ffffff', 0.55, 0.14);
+    fx.hitStop(T.captureHitStop);
+    fx.ring(P_CX, PALM_Y, { r0: 60, r1: 230, life: 0.4, color: '#7fffd4', width: 6 });
+  }
+
+  // The round result lands: burst / shake / float text.
+  function resolveRound() {
+    resolved = true;
+    if (lastResult === 'win') {
+      fx.burst(P_CX, P_CY, { count: 26, colors: BURST_COLORS, speed: [160, 460], angle: -Math.PI / 2, spread: Math.PI * 2, life: [0.4, 0.8], size: [6, 12], gravity: 900 });
+      fx.ring(P_CX, PALM_Y, { r0: 40, r1: 220, life: 0.5, color: '#7fffd4', width: 6 });
+      fx.flash('#7fffd4', 0.22, 0.18);
+      fx.floatText(520, 290, '+1 ponto', { color: '#5dff7a', size: 40, life: 1 });
+    } else if (lastResult === 'lose') {
+      fx.shake(0.6);
+      fx.burst(C_CX, 270, { count: 16, colors: ['#ff7b7b', '#ffffff', '#ffb84a'], speed: [140, 380], angle: -Math.PI / 2, spread: Math.PI * 2, life: [0.4, 0.7], size: [6, 11], gravity: 900 });
+      fx.flash('#ff3b3b', 0.18, 0.18);
+      fx.floatText(760, 290, '+1 ponto', { color: '#ff7b7b', size: 40, life: 1 });
+    } else {
+      fx.ring(CTR_X, CTR_Y, { r0: 20, r1: 150, life: 0.45, color: '#ffe84a', width: 6 });
+      fx.floatText(CTR_X, 290, 'Empate!', { color: '#ffe84a', size: 44, life: 0.9 });
+    }
+  }
+
+  function enterOver() {
+    phase = 'over';
+    winner = playerScore >= T.winScore ? 'player' : 'cpu';
+    timer = 0;
+    overTime = 0;
+    confettiT = 0;
+    if (winner === 'player') {
+      fx.flash('#ffe84a', 0.35, 0.25);
+      for (let i = 0; i < 3; i++) {
+        fx.burst(P_CX + i * 310, 160, { count: 22, colors: [...BURST_COLORS, '#ff7bd5'], speed: [160, 420], angle: Math.PI / 2, spread: Math.PI * 1.2, life: [1.0, 1.8], size: [6, 11], gravity: 380, drag: 0.8, shape: 'paper' });
+      }
+    } else {
+      fx.shake(0.9);
+      fx.flash('#ff3b3b', 0.3, 0.25);
+    }
   }
 
   function finishReveal() {
+    if (!resolved) resolveRound();
     if (playerScore >= T.winScore || cpuScore >= T.winScore) {
-      phase = 'over';
-      winner = playerScore >= T.winScore ? 'player' : 'cpu';
-      timer = 0;
+      enterOver();
       return;
     }
     if (lastResult !== 'draw') round += 1;
     enterCountdown();
   }
 
-  function drawScene(g) {
-    const { kit, art, W, H } = ctx;
-    const { PAL } = kit;
-    g.fillStyle = PAL.desk;
-    g.fillRect(0, 0, W, H);
-    kit.panel(g, 60, 50, 1160, 620, { title: meta.title });
-
-    // Scoreboard
-    kit.panel(g, 500, 95, 280, 90, { sunken: true });
-    kit.text(g, 'Melhor de 3', 640, 124, { size: 20, align: 'center', bold: true });
-    kit.text(g, `${playerScore}  x  ${cpuScore}`, 640, 170, { size: 40, align: 'center', bold: true });
-
-    // Sides
-    kit.text(g, 'Você', 320, 140, { size: 32, align: 'center', bold: true });
-    kit.text(g, 'Computador', 960, 140, { size: 32, align: 'center', bold: true });
-    kit.panel(g, 170, 200, 300, 300, { sunken: true });
-    kit.panel(g, 810, 200, 300, 300, { sunken: true });
-
-    const showMoves = phase === 'reveal' || phase === 'over';
-    if (showMoves && playerMove && cpuMove) {
-      art.draw(g, MOVE_SPRITE[playerMove], 320, 350, 240);
-      art.draw(g, MOVE_SPRITE[cpuMove], 960, 350, 240);
-      kit.text(g, MOVE_NAME[playerMove], 320, 480, { size: 24, align: 'center', bold: true });
-      kit.text(g, MOVE_NAME[cpuMove], 960, 480, { size: 24, align: 'center', bold: true });
-      kit.text(g, 'x', 640, 380, { size: 72, align: 'center', bold: true });
-    } else {
-      kit.text(g, '?', 320, 400, { size: 120, align: 'center', bold: true, color: PAL.shadow });
-      art.draw(g, 'pc_tower', 960, 350, 240);
-    }
-
-    // Centre: countdown number
-    if (phase === 'countdown') {
-      kit.text(g, String(T.countdownFrom - tick), 640, 420, { size: 160, align: 'center', bold: true, color: PAL.title });
-    } else if (phase === 'retry') {
-      kit.text(g, '?', 640, 400, { size: 120, align: 'center', bold: true, color: PAL.red });
-    }
-
-    // Status line
-    let status = '';
-    let statusColor = PAL.text;
-    if (phase === 'intro') status = 'Mostre a mão para a câmera';
-    else if (phase === 'countdown') status = `Rodada ${round}`;
-    else if (phase === 'retry') { status = 'Não entendi. De novo!'; statusColor = PAL.red; }
-    else if (showMoves && lastResult) {
-      status = RESULT_TEXT[lastResult];
-      statusColor = lastResult === 'win' ? PAL.green : lastResult === 'lose' ? PAL.red : PAL.text;
-    }
-    if (status) kit.text(g, status, 640, 548, { size: 36, align: 'center', bold: true, color: statusColor });
-
-    if (phase === 'intro' || phase === 'countdown' || phase === 'retry') {
-      kit.text(g, 'Punho = Pedra · Mão aberta = Papel · V = Tesoura', 640, 594, { size: 24, align: 'center' });
-      kit.text(g, `Detectando: ${detectedLabel(last)}`, 640, 636, { size: 22, align: 'center', color: PAL.blue });
+  // Confetti while the player has won the match. Uses the cosmetic generator, never ctx.rng.
+  function celebrate(d) {
+    if (winner !== 'player') return;
+    confettiT += d;
+    while (confettiT >= T.confettiEvery) {
+      confettiT -= T.confettiEvery;
+      const x = lerp(160, 1120, cosmetic());
+      fx.burst(x, 110, { count: 10, colors: [...BURST_COLORS, '#ff7bd5'], speed: [60, 220], angle: Math.PI / 2, spread: Math.PI * 0.9, life: [1.2, 2.0], size: [6, 10], gravity: 320, drag: 0.8, shape: 'paper' });
     }
   }
 
+  // ---------------------------------------------------------------- visual state (cosmetic only)
+
+  function updateChips(d, hand) {
+    let target = -1;
+    let level = 0;
+    if ((phase === 'reveal' || phase === 'over') && playerMove) {
+      target = MOVES.indexOf(playerMove);
+      level = 1;
+    } else if (hand && hand.present && MOVES.includes(hand.pose) && phase !== 'retry') {
+      target = MOVES.indexOf(hand.pose);
+      level = hand.poseHeld >= T.minPoseHeld ? 1 : 0.55;
+    }
+    const k = d > 0 ? 1 - Math.exp(-d / T.chipTau) : 0;
+    for (let i = 0; i < 3; i++) chipV[i] += ((i === target ? level : 0) - chipV[i]) * k;
+  }
+
+  // Countdown beat pump: 0 outside a beat, a dip of bobAmp px and back inside it.
+  function bobNow() {
+    if (phase !== 'countdown') return 0;
+    const u = (timer - tick * T.countdownTick) / T.beatLen;
+    if (u < 0 || u >= 1) return 0;
+    return T.bobAmp * (u < 0.5 ? ease.inOutQuad(u * 2) : ease.inOutQuad(2 - u * 2));
+  }
+
+  // Age of the round result in seconds (negative while it has not landed yet).
+  function resultAge() {
+    if (phase === 'over') return 99;
+    if (phase === 'reveal') return timer - T.resolveDelay;
+    return -1;
+  }
+
+  function moodNow() {
+    if (phase === 'retry') return 'neutral';
+    if (phase === 'reveal' || phase === 'over') {
+      if (resultAge() < 0) return 'focused';
+      if (lastResult === 'win') return 'shocked';
+      if (lastResult === 'lose') return 'smug';
+      return 'neutral';
+    }
+    return 'focused';
+  }
+
+  // ---------------------------------------------------------------- drawing
+
+  function drawComputer(g, bob) {
+    const p = compParams;
+    p.vt = vt;
+    p.mood = moodNow();
+    p.bob = bob;
+    p.sprite = 'hand_rock';
+    p.scale = 1;
+    p.alpha = 1;
+    p.dx = 0;
+    p.dim = false;
+    if ((phase === 'reveal' || phase === 'over') && cpuMove) {
+      const age = phase === 'reveal' ? timer : 99;
+      const ra = resultAge();
+      p.sprite = MOVE_SPRITE[cpuMove];
+      p.scale = 1.5 - 0.5 * ease.outBack(seg(age, 0, T.revealPop));
+      if (ra >= 0) {
+        if (lastResult === 'win') {
+          const k = ease.outCubic(seg(ra, 0, 0.3));
+          p.scale *= lerp(1, 0.85, k);
+          p.alpha = lerp(1, 0.7, k);
+          p.dim = true;
+          p.dx = Math.sin(ra * 62) * 12 * (1 - seg(ra, 0, 0.7));
+        } else {
+          const amp = lastResult === 'lose' ? 0.1 : 0.06;
+          p.scale *= 1 + amp * (1 - ease.outCubic(seg(ra, 0, 0.5)));
+        }
+      }
+    } else if (phase === 'countdown') {
+      p.scale = lerp(0.85, 1, ease.outCubic(seg(timer, 0, 0.3)));
+    } else if (phase === 'retry') {
+      p.alpha = 0.7;
+    }
+    scene.computer(g, p);
+  }
+
+  function drawPlayer(g, bob) {
+    const hand = last;
+    const frozen = outline.isFrozen();
+    const vis = outline.visible();
+    const live = hand && hand.present;
+    // pump with the beats, as the hands do in the prototype
+    const cy = PALM_Y + bob;
+    let alpha = 1;
+    let scale = 1;
+    let style = OUTLINE_STYLES.neutral;
+    let color;
+    let progress;
+    let highlight;
+    let dx = 0;
+
+    if (phase === 'intro') {
+      alpha = ease.outCubic(seg(timer, 0, 0.7));
+      scale = 0.8 + 0.2 * alpha;
+    } else if (phase === 'countdown') {
+      style = OUTLINE_STYLES.reading;
+      progress = clamp(timer / (T.countdownFrom * T.countdownTick), 0, 1);
+    } else if (phase === 'retry') {
+      style = OUTLINE_STYLES.weak;
+      dx = Math.sin(vt * 90) * 7 * (1 - seg(timer, 0, 0.45));
+    } else if (phase === 'reveal' || phase === 'over') {
+      style = OUTLINE_STYLES.recognised;
+      if (phase === 'reveal') scale *= 1 + 0.12 * (1 - ease.outCubic(seg(timer, 0, 0.35)));
+      const ra = resultAge();
+      if (ra >= 0 && lastResult === 'lose') {
+        const k = ease.outCubic(seg(ra, 0, 0.5));
+        alpha *= lerp(1, 0.5, k);
+        scale *= lerp(1, 0.94, k);
+        if (ra < 0.45) color = '#ff3b3b';
+      } else if (ra >= 0 && lastResult === 'win') {
+        scale *= 1 + 0.05 * (1 - ease.outCubic(seg(ra, 0, 0.4)));
+      }
+    }
+
+    const shownPose = frozen ? playerMove : (live ? last.pose : null);
+    if (shownPose === 'victory' && (frozen || (live && last.poseHeld >= T.minPoseHeld) || phase === 'countdown')) highlight = HL_VICTORY;
+
+    scene.playerGlow(g, P_CX, cy, scale, alpha * vis);
+
+    let drawn = false;
+    const pts = outline.place(scale, bob, dx);
+    if (pts && vis > 0.003 && ctx.ghost && typeof ctx.ghost.draw === 'function') {
+      go.alpha = (style.alpha * alpha * vis) / 0.9; // drawHandGhost applies the 'ok' preset alpha (0.9) on top
+      go.color = color || style.color;
+      go.fillAlpha = style.fillAlpha;
+      go.lineWidth = style.lineWidth;
+      go.glow = style.glow;
+      go.glowStrength = style.glowStrength;
+      go.progressColor = style.progressColor;
+      go.progress = progress;
+      go.highlight = highlight;
+      ctx.ghost.draw(g, pts, go);
+      drawn = true;
+    }
+
+    // "show your hand" target while there is no hand
+    if (!frozen && vis < 1 && phase !== 'over') {
+      const tp = outline.target();
+      if (tp && ctx.ghost && typeof ctx.ghost.draw === 'function') {
+        const pulse = 0.65 + 0.35 * Math.sin(vt * 3);
+        go.alpha = (OUTLINE_STYLES.target.alpha * pulse * (1 - vis) * (phase === 'intro' ? alpha : 1)) / 0.9;
+        go.color = OUTLINE_STYLES.target.color;
+        go.fillAlpha = OUTLINE_STYLES.target.fillAlpha;
+        go.lineWidth = OUTLINE_STYLES.target.lineWidth;
+        go.glow = OUTLINE_STYLES.target.glow;
+        go.glowStrength = OUTLINE_STYLES.target.glowStrength;
+        go.progress = undefined;
+        go.highlight = undefined;
+        ctx.ghost.draw(g, tp, go);
+      }
+    }
+
+    // capture pulse
+    if (phase === 'reveal') {
+      g.save();
+      g.globalCompositeOperation = 'lighter';
+      scene.pulseRing(g, P_CX, cy, 130, 250, seg(timer, 0, 0.6) || -1, '#7fffd4', 8);
+      g.restore();
+    }
+
+    // what the game reads, in words
+    const showName = frozen ? playerMove : (live && MOVES.includes(last.pose) ? last.pose : null);
+    if (frozen && phase !== 'retry') {
+      const k = ease.outBack(seg(timer, 0, 0.25));
+      g.save();
+      g.translate(P_CX, 164);
+      g.scale(k, k);
+      scene.txt(g, MOVE_NAME[playerMove], 0, 0, 34, '#ffe84a', 'center', true, '#02030f', 6);
+      g.restore();
+    } else if (!live && !drawn) {
+      scene.txt(g, 'Mostre sua mão', P_CX, 164, 30, '#ffffff', 'center', true, '#02030f', 6);
+    } else if (!live) {
+      g.globalAlpha = 1 - vis;
+      scene.txt(g, 'Mostre sua mão', P_CX, 164, 30, '#ffffff', 'center', true, '#02030f', 6);
+      g.globalAlpha = 1;
+    } else if (showName) {
+      const ready = last.poseHeld >= T.minPoseHeld;
+      scene.txt(g, MOVE_NAME[showName], P_CX, 164, 30, ready ? '#7fffd4' : '#bfeeff', 'center', true, '#02030f', 6);
+    } else {
+      scene.txt(g, '?', P_CX, 166, 36, '#ffbf3f', 'center', true, '#02030f', 6);
+    }
+  }
+
+  function drawCentre(g) {
+    if (phase === 'countdown') {
+      const age = timer - tick * T.countdownTick;
+      const s = lerp(1.6, 1, ease.outBack(seg(age, 0, T.numberPop)));
+      const al = 1 - seg(age, 0.4, 0.74);
+      if (al > 0.001) {
+        const n = T.countdownFrom - tick;
+        const ci = clamp(T.countdownFrom - n, 0, 2);
+        g.save();
+        g.globalAlpha = al;
+        g.translate(CTR_X, CTR_Y + 40);
+        g.scale(s, s);
+        scene.txt(g, String(n), 0, 0, 150, BEAT_COLORS[ci], 'center', true, '#0a0a40', 12);
+        scene.txt(g, BEAT_WORDS[ci] || '', 0, -130, 36, BEAT_COLORS[ci], 'center', true, '#0a0a40', 8);
+        g.restore();
+      }
+    } else if (phase === 'retry') {
+      const k = ease.outBack(seg(timer, 0, 0.2));
+      g.save();
+      g.translate(CTR_X, CTR_Y + 40);
+      g.scale(k, k);
+      scene.txt(g, '?', 0, 0, 130, '#ff7b7b', 'center', true, '#0a0a40', 12);
+      g.restore();
+    }
+  }
+
+  function drawBanners(g) {
+    if (phase === 'intro') {
+      const k = ease.outCubic(seg(timer, 0.1, 0.35));
+      scene.banner(g, 'Mostre a mão para a câmera', 530, 40, '#ffffff', k, k * (1 - seg(timer, T.introTime - 0.25, T.introTime)));
+    } else if (phase === 'countdown') {
+      if (timer < T.countdownTick) {
+        const k = ease.outCubic(seg(timer, 0, 0.25));
+        scene.banner(g, `Rodada ${round}`, 530, 40, '#ffffff', k, k * (1 - seg(timer, T.countdownTick - 0.15, T.countdownTick)));
+      }
+    } else if (phase === 'retry') {
+      const k = ease.outCubic(seg(timer, 0, 0.25));
+      scene.banner(g, 'Não entendi. De novo!', 530, 40, '#ff7b7b', k, k * (1 - seg(timer, T.retryTime - 0.25, T.retryTime)));
+    } else if (phase === 'reveal' && lastResult && playerMove && cpuMove) {
+      const ra = timer - T.resolveDelay;
+      if (ra >= 0) {
+        const k = ease.outCubic(seg(ra, 0, 0.25));
+        const al = k * (1 - seg(timer, T.revealTime - 0.25, T.revealTime));
+        let main;
+        if (lastResult === 'win') main = `${MOVE_NAME[playerMove]} ${MOVE_VERB[playerMove]} ${MOVE_NAME[cpuMove]}!`;
+        else if (lastResult === 'lose') main = `${MOVE_NAME[cpuMove]} ${MOVE_VERB[cpuMove]} ${MOVE_NAME[playerMove]}!`;
+        else main = `Os dois jogaram ${MOVE_NAME[playerMove]}!`;
+        scene.banner(g, main, 512, 40, '#ffffff', k, al);
+        scene.banner(g, RESULT_TEXT[lastResult], 552, 28, lastResult === 'win' ? '#5dff7a' : lastResult === 'lose' ? '#ff7b7b' : '#ffe84a', k, al);
+      }
+    }
+  }
+
+  function drawScene(g) {
+    const bob = bobNow();
+    scene.windowFrame(g, meta.title);
+    scene.arena(g, vt);
+    if (phase === 'countdown') {
+      const u = (timer - tick * T.countdownTick) / 0.25;
+      if (u >= 0 && u < 1) scene.beatFlash(g, 1 - u);
+    }
+    scene.headers(g);
+    drawComputer(g, bob);
+    drawPlayer(g, bob);
+    drawCentre(g);
+    scene.scoreboard(g, vt, playerLit, cpuLit);
+    for (let i = 0; i < 3; i++) chipOut[i] = chipV[i];
+    scene.chips(g, chipOut);
+    drawBanners(g);
+    const live = phase === 'intro' || phase === 'countdown' || phase === 'retry';
+    scene.statusBar(
+      g,
+      `Rodada ${round}`,
+      'Punho = Pedra · Mão aberta = Papel · V = Tesoura',
+      live ? `Detectando: ${detectedLabel(last)}` : '',
+    );
+  }
+
+  function drawFinale(g) {
+    const won = winner === 'player';
+    const k = ease.outBack(seg(overTime, 0, 0.45));
+    g.save();
+    g.translate(CTR_X, 172);
+    g.scale(k, k);
+    scene.txt(g, won ? 'VOCÊ VENCEU!' : 'O COMPUTADOR VENCEU', 0, 0, won ? 68 : 54, won ? '#ffe84a' : '#ff7b7b', 'center', true, '#02030f', 10);
+    g.restore();
+  }
+
   return {
-    start() { init(); },
+    start() {
+      init();
+      const layer = ctx.ghost && ctx.ghost.layer;
+      if (layer) layer.setMode('off'); // this game draws the player's hand itself
+    },
 
     update(dt, hand) {
       last = hand;
+      const d = dt > 0 ? dt : 0; // a hit-stop passes dt = 0: nothing may advance, nothing may divide by it
+      vt += d;
+      outline.update(d, hand);
+      updateChips(d, hand);
       if (phase === 'over') {
-        overTime += dt;
+        overTime += d;
+        celebrate(d);
         if (overTime < T.endGuard) return;
         const action = ctx.kit.endScreenAction(ctx, hand);
         if (action === 'again') this.start();
         else if (action === 'exit') ctx.exit();
         return;
       }
-      timer += dt;
+      timer += d;
       if (phase === 'intro') {
         if (timer >= T.introTime) enterCountdown();
       } else if (phase === 'countdown') {
@@ -196,11 +549,13 @@ export function createGame(ctx) {
         if (idx !== tick) {
           tick = idx;
           ctx.sfx.play('countdown');
+          beatFx();
         }
         if (timer >= T.countdownFrom * T.countdownTick) readMove(hand);
       } else if (phase === 'retry') {
         if (timer >= T.retryTime) enterCountdown();
       } else if (phase === 'reveal') {
+        if (!resolved && timer >= T.resolveDelay) resolveRound();
         if (timer >= T.revealTime) finishReveal();
       }
     },
@@ -213,10 +568,14 @@ export function createGame(ctx) {
           title: won ? 'Você venceu!' : 'O computador venceu',
           lines: [`Placar final: ${playerScore} x ${cpuScore}`],
         });
+        drawFinale(g);
       }
     },
 
-    stop() {},
+    stop() {
+      const layer = ctx.ghost && ctx.ghost.layer;
+      if (layer) layer.setMode('auto');
+    },
 
     get state() {
       return { phase, round, playerScore, cpuScore, playerMove, cpuMove, lastResult, winner };

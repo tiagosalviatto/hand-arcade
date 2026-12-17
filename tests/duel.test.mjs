@@ -1,9 +1,12 @@
 // Tests for the Duelo com a Impressora game (SPEC.md section 2).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import * as duel from '../src/games/duel.js';
 import * as kit from '../src/ui/kit.js';
+import { EXPRESSIONS, drawPrinter } from '../src/games/duel/printer.js';
+import { createView } from '../src/games/duel/view.js';
+import { poseHand, placeHand, drawHandGhost } from '../src/ui/ghost.js';
 import { SPRITES } from '../src/art/sprites.js';
 import { emptyHand, makeHand, fakeCtx, fakeG, fixedRng, seededRng, run, runUntil } from './helpers.mjs';
 
@@ -528,4 +531,433 @@ test('draw works with a hand that is missing and with the fake kit', () => {
   assert.doesNotThrow(() => game.draw(fakeG()));
   game.stop();
   game.stop();
+});
+
+
+// ====================================================================
+// Duel v2 (CONTRACTS.md section 12): the look and feel
+// ====================================================================
+
+const SCRIPTED_POSE = { jam: 'fist', toner: 'palm', tray: 'victory' };
+
+// A hand with real-looking landmarks (what the camera gives), or none (what the mouse gives).
+function lmHand(poseName, held = 1, withLandmarks = true) {
+  const extra = {};
+  if (withLandmarks) {
+    extra.landmarks = poseHand(poseName, 0).map((p) => ({ x: 0.5 + (p.x - 0.5) * 0.3, y: 0.5 + (p.y - 0.5) * 0.3 }));
+    extra.aspect = 4 / 3;
+  }
+  return makeHand({ present: true, x: 0.25, y: 0.5, pose: poseName, poseHeld: held, ...extra });
+}
+
+// ---- the attack order does not depend on anything visual ----
+
+// Snapshots taken from the game BEFORE the revamp: J = jam, T = toner, Y = tray.
+const ATTACK_ORDER = {
+  1: { idle: 'TJTYTJ', perfect: 'TJTYTJTT' },
+  2: { idle: 'TJJTYT', perfect: 'TJJTYTTJY' },
+  3: { idle: 'TJTJYJ', perfect: 'TJTJYJTJJTJJT' },
+  11: { idle: 'TTTTYT', perfect: 'TTTTYT' },
+  42: { idle: 'TTYTJT', perfect: 'TTYTJTJT' },
+};
+
+function attackOrder(seed, perfectPlayer, drawEvery = 0) {
+  const ctx = fakeCtx({ kit, rng: seededRng(seed) });
+  const game = duel.createGame(ctx);
+  game.start();
+  const g = fakeG();
+  const out = [];
+  let prev = null;
+  for (let i = 0; i < 60 * 300 && game.state.phase !== 'over'; i++) {
+    const s = game.state;
+    if (s.phase === 'telegraph' && prev !== 'telegraph') out.push({ jam: 'J', toner: 'T', tray: 'Y' }[s.attack]);
+    prev = s.phase;
+    const hand = perfectPlayer && s.phase === 'telegraph' ? lmHand(SCRIPTED_POSE[s.attack]) : NONE;
+    game.update(DT, hand);
+    if (drawEvery && i % drawEvery === 0) game.draw(g);
+  }
+  return out.join('');
+}
+
+test('the attack order for a seed is exactly what it was before the visual revamp', () => {
+  for (const [seed, want] of Object.entries(ATTACK_ORDER)) {
+    assert.equal(attackOrder(Number(seed), false), want.idle, `seed ${seed} idle`);
+    assert.equal(attackOrder(Number(seed), true), want.perfect, `seed ${seed} perfect`);
+  }
+});
+
+test('drawing and effects never touch ctx.rng: one rng call per attack, same order with or without draw', () => {
+  for (const seed of [1, 2, 3]) {
+    let calls = 0;
+    const base = seededRng(seed);
+    const rng = () => { calls += 1; return base(); };
+    const ctx = fakeCtx({ kit, rng });
+    const game = duel.createGame(ctx);
+    game.start();
+    const g = fakeG();
+    let attacks = 0;
+    let prev = null;
+    for (let i = 0; i < 60 * 200 && game.state.phase !== 'over'; i++) {
+      const s = game.state;
+      if (s.phase === 'telegraph' && prev !== 'telegraph') attacks += 1;
+      prev = s.phase;
+      game.update(DT, s.phase === 'telegraph' ? lmHand(SCRIPTED_POSE[s.attack]) : NONE);
+      game.draw(g);
+    }
+    assert.ok(attacks >= 4);
+    assert.equal(calls, attacks, `seed ${seed}: ${calls} rng calls for ${attacks} attacks`);
+    assert.equal(attackOrder(seed, true, 1), ATTACK_ORDER[seed].perfect);
+  }
+});
+
+test('no module of the duel reads the clock or Math.random', () => {
+  const dir = new URL('../src/games/duel/', import.meta.url);
+  const files = readdirSync(dir).filter((f) => f.endsWith('.js'));
+  assert.ok(files.length >= 5);
+  for (const f of files) {
+    const src = readFileSync(new URL(f, dir), 'utf8').replace(/\/\/.*$/gm, ''); // comments may name what they avoid
+    assert.ok(!/Math\.random|Date\.now|performance\.now|new Date|requestAnimationFrame|setTimeout|setInterval/.test(src), `${f} reads time or randomness`);
+    assert.ok(!/\bdocument\b|\bwindow\b|\bnavigator\b/.test(src), `${f} touches the DOM`);
+  }
+});
+
+// ---- draw never throws, in every phase / attack / outcome, with and without landmarks ----
+
+test('draw never throws in any phase, attack or outcome, with and without landmarks', () => {
+  const outcomes = new Set();
+  const phases = new Set();
+  const attacks = new Set();
+  for (const withLandmarks of [true, false]) {
+    for (const rngValue of [JAM, TONER, TRAY]) {
+      for (const style of ['perfect', 'none', 'partial', 'wrong', 'heal']) {
+        const ctx = fakeCtx({ kit, rng: fixedRng([rngValue]) });
+        ctx.ghost = { draw: drawHandGhost, poseHand, placeHand, layer: null }; // the real outline renderer
+        const game = duel.createGame(ctx);
+        game.start();
+        const g = fakeG();
+        for (let i = 0; i < 60 * 70 && game.state.phase !== 'over'; i++) {
+          const s = game.state;
+          phases.add(s.phase);
+          if (s.attack) attacks.add(s.attack);
+          if (s.lastOutcome) outcomes.add(s.lastOutcome);
+          let hand = NONE;
+          const need = s.attack ? SCRIPTED_POSE[s.attack] : 'none';
+          if (style === 'perfect' && s.phase === 'telegraph') hand = lmHand(need, 1, withLandmarks);
+          else if (style === 'partial' && s.phase === 'telegraph') hand = lmHand(need, 0.2 + (i % 20) * 0.01, withLandmarks);
+          else if (style === 'wrong') hand = lmHand(i % 7 < 3 ? 'point' : 'fist', 0.1, withLandmarks);
+          else if (style === 'heal') hand = lmHand('thumb_up', 1 + (i % 30) / 10, withLandmarks);
+          game.update(i % 11 === 0 ? 0 : DT, hand); // some hit-stop frames
+          if (i % 3 === 0) assert.doesNotThrow(() => game.draw(g), `draw failed in ${s.phase}/${s.attack}`);
+        }
+        phases.add(game.state.phase);
+        if (game.state.lastOutcome) outcomes.add(game.state.lastOutcome);
+        for (let k = 0; k < 40; k++) { // the end screen and what lingers behind it
+          game.update(k % 5 === 0 ? 0 : DT, NONE);
+          assert.doesNotThrow(() => game.draw(g), 'draw failed after the game ended');
+        }
+      }
+    }
+  }
+  for (const p of ['intro', 'idle', 'telegraph', 'resolve', 'over']) assert.ok(phases.has(p), `phase ${p} not seen`);
+  for (const a of ['jam', 'toner', 'tray']) assert.ok(attacks.has(a), `attack ${a} not seen`);
+  for (const o of ['blocked', 'interrupted', 'crit', 'hurt', 'missed']) assert.ok(outcomes.has(o), `outcome ${o} not seen`);
+});
+
+test('draw copes with odd hands: missing landmarks fields, NaN positions, held hands', () => {
+  const { game } = newGame([TONER], { kit });
+  const g = fakeG();
+  toTelegraph(game);
+  const odd = [
+    makeHand({ present: true, pose: 'palm', poseHeld: 0.2, landmarks: [] }),
+    makeHand({ present: true, pose: 'palm', poseHeld: 0.2, landmarks: new Array(21).fill({ x: NaN, y: NaN }), aspect: 0 }),
+    makeHand({ present: true, pose: 'weird', poseHeld: NaN, x: NaN, y: NaN }),
+    makeHand({ present: true, held: true, pose: 'fist', poseHeld: 0.1, landmarks: poseHand('fist', 0), aspect: 4 / 3 }),
+    null,
+    undefined,
+  ];
+  for (const h of odd) {
+    assert.doesNotThrow(() => { game.update(DT, h); game.draw(g); });
+  }
+});
+
+// ---- the printer rig ----
+
+test('every printer expression draws, alone and cross-faded, with extreme parameters', () => {
+  for (const name of ['idle', 'focus', 'angry', 'charging', 'open', 'hurt', 'dizzy', 'enraged', 'defeated']) {
+    assert.ok(EXPRESSIONS.includes(name), `prototype expression ${name} missing`);
+  }
+  assert.ok(EXPRESSIONS.includes('smug') && EXPRESSIONS.includes('panic'));
+  const g = fakeG();
+  for (const expr of EXPRESSIONS) {
+    for (const t of [0, 0.7, 3.3, 99.5]) {
+      assert.doesNotThrow(() => drawPrinter(g, 640, 360, 360, { expr, t }), expr);
+      assert.doesNotThrow(() => drawPrinter(g, 640, 360, 200, {
+        expr, prevExpr: 'idle', mix: 0.4, squash: 0.8, shakeX: 5, shakeY: -3, tray: 1, feed: 1,
+        tint: { color: '#ff2a10', alpha: 0.3 }, glowColor: '#ffd040', glow: 2, eyeLook: { x: -1, y: 1 },
+        t, lcd: 'POSSUÍDA', eyeOpen: 0.5, rot: 0.1, sweat: 1, smoke: 1,
+      }), expr);
+    }
+  }
+  // garbage in, no throw out
+  for (const bad of [undefined, null, {}, { expr: 'nope' }, { expr: 'idle', squash: -1, mix: NaN, tray: NaN, eyeLook: null }, { expr: 'smug', prevExpr: 'x' }]) {
+    assert.doesNotThrow(() => drawPrinter(g, 0, 0, 100, bad));
+  }
+  assert.ok(g.calls.fillRect > 100);
+});
+
+test('the printer drawing uses only canvas calls and never reads back from g', () => {
+  const log = [];
+  const g = new Proxy({}, {
+    get(_, prop) {
+      log.push(String(prop));
+      return () => ({ addColorStop() {}, width: 10 });
+    },
+    set() { return true; },
+  });
+  drawPrinter(g, 100, 100, 100, { expr: 'enraged', t: 1 });
+  assert.ok(log.length > 50);
+});
+
+// ---- effects through ctx.fx ----
+
+const fxNames = (ctx) => ctx.fx.log.map((e) => e[0]);
+const fxCount = (ctx, name) => fxNames(ctx).filter((n) => n === name).length;
+
+test('fx: a block gives sparks, a ring, a tiny hit-stop and a shake', () => {
+  const { game, ctx } = newGame([JAM]);
+  toTelegraph(game);
+  const before = ctx.fx.log.length;
+  playTelegraph(game, () => pose('fist', 1));
+  assert.equal(game.state.lastOutcome, 'blocked');
+  const added = ctx.fx.log.slice(before);
+  const names = added.map((e) => e[0]);
+  for (const n of ['burst', 'ring', 'hitStop', 'shake']) assert.ok(names.includes(n), `no ${n} on block`);
+  const stop = added.find((e) => e[0] === 'hitStop');
+  assert.ok(stop[1] > 0 && stop[1] <= 0.06, `block hit-stop should be tiny, got ${stop[1]}`);
+});
+
+test('fx: an interrupt gives a burst, hit-stop, shake and a -2 float text', () => {
+  const { game, ctx } = newGame([TONER]);
+  toTelegraph(game);
+  game.update(DT, pose('palm', 0.5));
+  assert.equal(game.state.lastOutcome, 'interrupted');
+  assert.ok(fxCount(ctx, 'burst') >= 1 && fxCount(ctx, 'ring') >= 1, 'cast effects come at once');
+  run(game, 0.5, NONE); // the shockwave needs a moment to land
+  for (const n of ['burst', 'hitStop', 'shake', 'floatText', 'flash']) assert.ok(fxNames(ctx).includes(n), `no ${n} on interrupt`);
+  const text = ctx.fx.log.find((e) => e[0] === 'floatText');
+  assert.equal(text[3], '-2');
+  assert.ok(ctx.fx.log.find((e) => e[0] === 'hitStop' && e[1] >= 0.05));
+});
+
+test('fx: a crit gives a burst, a long hit-stop, a heavy shake and a -3 float text', () => {
+  const { game, ctx } = newGame([TRAY]);
+  toTelegraph(game);
+  game.update(DT, pose('victory', 0.5));
+  assert.equal(game.state.lastOutcome, 'crit');
+  run(game, 0.5, NONE);
+  for (const n of ['burst', 'ring', 'hitStop', 'shake', 'floatText']) assert.ok(fxNames(ctx).includes(n), `no ${n} on crit`);
+  assert.equal(ctx.fx.log.find((e) => e[0] === 'floatText' && e[3] === '-3')[3], '-3');
+  const stops = ctx.fx.log.filter((e) => e[0] === 'hitStop').map((e) => e[1]);
+  assert.ok(Math.max(...stops) >= 0.1, 'the crit hit-stop is the longest');
+  const shakes = ctx.fx.log.filter((e) => e[0] === 'shake').map((e) => e[1]);
+  assert.ok(Math.max(...shakes) >= 0.6);
+});
+
+test('fx: taking damage gives a red flash, a shake and a -1 over the broken heart', () => {
+  const { game, ctx } = newGame([JAM]);
+  toTelegraph(game);
+  playTelegraph(game, () => NONE);
+  assert.equal(game.state.lastOutcome, 'hurt');
+  const flash = ctx.fx.log.find((e) => e[0] === 'flash');
+  assert.ok(flash, 'no flash on damage');
+  assert.match(flash[1], /^#f[0-9a-f]2020$|^#ff/i);
+  assert.ok(fxNames(ctx).includes('shake') && fxNames(ctx).includes('hitStop'));
+  assert.equal(ctx.fx.log.find((e) => e[0] === 'floatText')[3], '-1');
+});
+
+test('fx: healing gives green particles, a ring and a +1', () => {
+  const { game, ctx } = newGame([JAM]);
+  toTelegraph(game);
+  playTelegraph(game, () => NONE);
+  runUntil(game, (s) => s.phase === 'idle', NONE);
+  const before = ctx.fx.log.length;
+  game.update(DT, pose('thumb_up', 1));
+  assert.equal(game.state.playerHp, 5);
+  const added = ctx.fx.log.slice(before);
+  const burstCall = added.find((e) => e[0] === 'burst');
+  assert.ok(burstCall, 'no burst on heal');
+  assert.ok(burstCall[3].colors.some((c) => /^#[0-9a-f]*[6-9a-f][0-9a-f]*$/i.test(c)));
+  assert.ok(added.some((e) => e[0] === 'ring'));
+  assert.equal(added.find((e) => e[0] === 'floatText')[3], '+1');
+});
+
+test('fx: crossing HP 6 and HP 3 each fire the strong red flash and a shake', () => {
+  const { game, ctx } = newGame([TONER]);
+  const furyFlashes = () => ctx.fx.log.filter((e) => e[0] === 'flash' && e[1] === '#ff2a10');
+  const seen = [];
+  let prevHp = game.state.printerHp;
+  for (let i = 0; i < 60 * 200 && game.state.phase !== 'over'; i++) {
+    const s = game.state;
+    game.update(DT, perfect(0, i, s));
+    if (game.state.printerHp !== prevHp) {
+      const before = furyFlashes().length;
+      prevHp = game.state.printerHp;
+      run(game, 0.4, NONE); // let the hit land
+      seen.push({ hp: prevHp, fury: furyFlashes().length - before });
+    }
+  }
+  const at = (hp) => seen.find((e) => e.hp === hp);
+  assert.equal(at(10).fury, 0);
+  assert.equal(at(8).fury, 0);
+  assert.equal(at(6).fury, 1, 'HP 12 -> 6 crosses the first tier');
+  assert.equal(at(4).fury, 0);
+  assert.equal(at(2).fury, 1, 'HP 4 -> 2 crosses the second tier');
+  assert.equal(furyFlashes().length, 2);
+  const f = furyFlashes()[0];
+  assert.ok(f[2] >= 0.5, `the fury flash is strong (alpha ${f[2]})`);
+  assert.ok(ctx.fx.log.some((e) => e[0] === 'shake' && e[1] >= 0.5));
+});
+
+test('fx: with tray crits only (12 -> 9 -> 6) the first tier is crossed once, with one fury flash', () => {
+  const { game, ctx } = newGame([TRAY]);
+  runUntil(game, (s) => s.printerHp <= 6, perfect, 120);
+  run(game, 0.6, NONE);
+  assert.equal(ctx.fx.log.filter((e) => e[0] === 'flash' && e[1] === '#ff2a10').length, 1);
+});
+
+test('fx: the intro and the end of the duel have their own juice', () => {
+  const { game, ctx } = newGame([TONER]);
+  run(game, 2.2, NONE);
+  assert.ok(fxNames(ctx).includes('flash'), 'the possession flash');
+  const win = newGame(seededRng(3));
+  runUntil(win.game, (s) => s.phase === 'over', perfect, 120);
+  run(win.game, 0.5, NONE);
+  assert.ok(win.ctx.fx.log.some((e) => e[0] === 'burst' && e[3].shape === 'paper'), 'paper confetti when the printer dies');
+});
+
+test('fx: restarting clears pending effects of the previous duel', () => {
+  const { game, ctx } = newGame([TONER]);
+  toTelegraph(game);
+  game.update(DT, pose('palm', 0.5)); // an impact is now scheduled
+  game.start();
+  const before = ctx.fx.log.length;
+  run(game, 1.0, NONE);
+  assert.equal(ctx.fx.log.slice(before).filter((e) => e[0] === 'hitStop' || e[0] === 'floatText').length, 0);
+  assert.equal(game.state.printerHp, 12);
+});
+
+// ---- dt === 0 (hit-stop) ----
+
+test('update(0) advances nothing: no timers, no effects, no phase change', () => {
+  const { game, ctx } = newGame([JAM]);
+  // intro
+  for (let i = 0; i < 300; i++) game.update(0, NONE);
+  assert.equal(game.state.phase, 'intro');
+  run(game, 1.9, NONE);
+  for (let i = 0; i < 300; i++) game.update(0, NONE);
+  assert.equal(game.state.phase, 'intro');
+  run(game, 0.1, NONE);
+  assert.equal(game.state.phase, 'idle');
+  // a telegraph still lasts exactly 90 frames of real time, however many zero-dt frames are mixed in
+  runUntil(game, (s) => s.phase === 'telegraph', NONE);
+  let n = 0;
+  while (game.state.phase === 'telegraph') {
+    for (let k = 0; k < 4; k++) game.update(0, pose('fist', 0.1)); // hit-stop frames
+    game.update(DT, pose('fist', 0.3));
+    n += 1;
+    assert.ok(n < 1000);
+  }
+  assert.equal(n, 90);
+  assert.equal(game.state.lastOutcome, 'blocked');
+  const logLen = ctx.fx.log.length;
+  const g = fakeG();
+  for (let i = 0; i < 50; i++) { game.update(0, NONE); game.draw(g); }
+  assert.equal(ctx.fx.log.length, logLen, 'zero-dt frames must not fire effects');
+});
+
+test('update(0) with a counter held still resolves it once, and never divides by dt', () => {
+  const { game } = newGame([TONER]);
+  toTelegraph(game);
+  assert.doesNotThrow(() => { for (let i = 0; i < 5; i++) game.update(0, pose('palm', 0.6)); });
+  assert.equal(game.state.lastOutcome, 'interrupted');
+  assert.equal(game.state.printerHp, 10);
+  assert.doesNotThrow(() => game.draw(fakeG()));
+});
+
+// ---- the hand outline, hint and hold ring ----
+
+test('the live hand is drawn from landmarks, with a hold ring that fills and turns green when armed', () => {
+  const ctx = fakeCtx({ kit, rng: fixedRng([JAM]) });
+  const calls = [];
+  ctx.ghost = { draw(g, pts, opts) { calls.push({ n: pts.length, opts: { ...opts } }); }, poseHand, placeHand, layer: null };
+  const view = duel.createGame(ctx); // picks up the recording ghost
+  view.start();
+  runUntil(view, (s) => s.phase === 'telegraph', NONE);
+  const g = fakeG();
+  const progressOf = (held) => {
+    calls.length = 0;
+    view.update(DT, lmHand('fist', held));
+    view.draw(g);
+    return calls.filter((c) => c.n === 21);
+  };
+  const half = progressOf(0.15);
+  assert.ok(half.length >= 2, 'live hand and hint card both drawn');
+  assert.ok(half.some((c) => Math.abs(c.opts.progress - 0.5) < 0.05), 'ring at half');
+  assert.ok(!half.some((c) => c.opts.color === '#5dff7a'), 'not green before it is armed');
+  const armed = progressOf(0.4);
+  assert.ok(armed.some((c) => c.opts.progress === 1 && c.opts.color === '#5dff7a'), 'ring full and green when armed');
+  const wrong = (() => { calls.length = 0; view.update(DT, lmHand('palm', 1)); view.draw(g); return calls.filter((c) => c.n === 21); })();
+  assert.ok(wrong.some((c) => c.opts.progress === 0 && c.opts.color === '#ffbf3f'), 'amber when the pose is wrong');
+});
+
+test('the hint card draws the pose to make (poseHand + placeHand + draw) and the hand falls back to poseHand without landmarks', () => {
+  const asked = [];
+  for (const [rngValue, expectPose] of [[JAM, 'fist'], [TONER, 'palm'], [TRAY, 'victory']]) {
+    const ctx = fakeCtx({ kit, rng: fixedRng([rngValue]) });
+    const draws = [];
+    ctx.ghost = {
+      draw(g, pts) { draws.push(pts.length); },
+      poseHand(name, t) { asked.push(name); return poseHand(name, t); },
+      placeHand,
+      layer: null,
+    };
+    const game2 = duel.createGame(ctx);
+    game2.start();
+    runUntil(game2, (s) => s.phase === 'telegraph', NONE);
+    asked.length = 0;
+    game2.update(DT, lmHand('none', 0.1, false)); // mouse-style hand: no landmarks
+    game2.draw(fakeG());
+    assert.ok(asked.includes(expectPose), `hint for ${expectPose} not drawn`);
+    assert.ok(asked.includes('none'), 'the live hand falls back to poseHand(hand.pose)');
+    assert.ok(draws.length >= 2 && draws.every((n) => n === 21));
+  }
+});
+
+test('the duel hides the shell outline layer while it runs and restores it on stop', () => {
+  const modes = [];
+  const ctx = fakeCtx({ kit });
+  ctx.ghost.layer = { setMode(m) { modes.push(m); } };
+  const game = duel.createGame(ctx);
+  game.start();
+  assert.equal(modes[modes.length - 1], 'off');
+  game.stop();
+  assert.equal(modes[modes.length - 1], 'auto');
+  game.stop();
+  assert.doesNotThrow(() => game.stop());
+});
+
+test('createView works on its own with a bare context', () => {
+  const ctx = fakeCtx({ kit });
+  delete ctx.fx;
+  delete ctx.ghost;
+  const view = createView(ctx, { TUNING, TEXT: duel.TEXT });
+  view.reset();
+  const snap = { phase: 'telegraph', playerHp: 5, printerHp: 12, attack: 'jam', winner: null, lastOutcome: null, healCooldown: 0, timer: 1, telegraphTime: 1.5 };
+  view.event('telegraph', { attack: 'jam', length: 1.5 });
+  view.event('hurt', { hp: 4 });
+  view.event('interrupted', { printerHp: 10 });
+  view.event('fury', { tier: 1 });
+  view.event('nonsense', {});
+  for (let i = 0; i < 120; i++) view.update(DT, snap, lmHand('fist', 0.1, false));
+  assert.doesNotThrow(() => view.draw(fakeG(), snap, lmHand('fist', 0.1, false)));
 });

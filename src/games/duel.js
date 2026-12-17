@@ -1,7 +1,10 @@
 // Duelo com a Impressora: the player fights a possessed office printer using hand poses.
-// Rules: SPEC.md section 2. Contract: CONTRACTS.md section 3.
-// Time comes only from dt, randomness only from ctx.rng().
+// Rules: SPEC.md section 2. Contract: CONTRACTS.md section 3 and section 12 (v3 look and feel).
+// Time comes only from dt, randomness only from ctx.rng() (and only for choosing attacks).
+// This file holds the rules. How the duel looks lives in ./duel/ (printer rig, scene, HUD, view),
+// which is told what happened through view.event(...) and never touches the rules.
 import { emptyHand } from '../core/handstate.js';
+import { createView } from './duel/view.js';
 
 export const meta = { id: 'duel', title: 'Duelo com a Impressora', icon: 'icon_duel' };
 
@@ -33,6 +36,9 @@ export const TUNING = {
   END_GUARD: 0.5,
 };
 
+// Fury tiers (printer HP crossing MID_HP_MAX and LOW_HP_MAX): 0 high, 1 mid, 2 low.
+const TIER_INDEX = { high: 0, mid: 1, low: 2 };
+
 export const TEXT = {
   intro: 'A impressora foi possuída!',
   idle: 'Prepare-se…',
@@ -51,6 +57,12 @@ export const TEXT = {
   },
   noHand: 'Nenhuma mão',
   heal: 'Joinha = Café (+1)',
+  you: 'VOCÊ',
+  printer: 'IMPRESSORA',
+  coffee: 'Café',
+  fury: 'A impressora está furiosa!',
+  showHand: 'Mostre a mão',
+  armed: 'PRONTO!',
   win: { title: 'Você exorcizou a impressora!', lines: ['A impressora foi desligada.', 'O escritório está salvo!'] },
   lose: { title: 'A impressora venceu…', lines: ['Você foi vencido pelo toner.', 'Tente de novo!'] },
 };
@@ -94,6 +106,7 @@ export function canHeal(hand, cooldown, playerHp) {
 // ---- Game ----
 
 export function createGame(ctx) {
+  const view = createView(ctx, { TUNING, TEXT });
   let phase = 'intro';
   let playerHp = TUNING.PLAYER_HP;
   let printerHp = TUNING.PRINTER_HP;
@@ -104,7 +117,6 @@ export function createGame(ctx) {
   let healCooldown = 0;
   let timer = 0;          // seconds left in the current intro / idle / resolve / telegraph
   let telegraphTime = 0;  // total length of the current telegraph
-  let clock = 0;          // animation time only (sum of dt)
   let lastHand = emptyHand();
   let overTime = 0;
 
@@ -123,12 +135,14 @@ export function createGame(ctx) {
     timer = telegraphTime;
     phase = 'telegraph';
     play('charge');
+    view.event('telegraph', { attack, length: telegraphTime });
   }
 
   function endGame(who) {
     phase = 'over';
     winner = who;
     play(who === 'player' ? 'win' : 'gameover');
+    view.event('over', { winner: who });
   }
 
   function resolve(outcome) {
@@ -142,6 +156,7 @@ export function createGame(ctx) {
   function hurtPlayer() {
     playerHp = Math.max(0, playerHp - TUNING.PLAYER_DAMAGE);
     play('hurt');
+    view.event('hurt', { attack, hp: playerHp });
     resolve('hurt');
   }
 
@@ -150,22 +165,90 @@ export function createGame(ctx) {
     playerHp = Math.min(TUNING.PLAYER_HP, playerHp + TUNING.HEAL_AMOUNT);
     healCooldown = TUNING.HEAL_COOLDOWN;
     play('heal');
+    view.event('heal', { hp: playerHp });
+  }
+
+  // A successful counter: the printer loses HP. The look of the hit (and of a fury tier crossing) is the view's job.
+  function hitPrinter(amount, sound, outcome) {
+    const before = printerHp;
+    printerHp = Math.max(0, printerHp - amount);
+    play(sound);
+    view.event(outcome, { printerHp });
+    if (printerHp > 0 && tierFor(printerHp) !== tierFor(before)) {
+      view.event('fury', { tier: TIER_INDEX[tierFor(printerHp)] });
+    }
+    resolve(outcome);
   }
 
   function updateTelegraph(hand) {
     // Toner and tray can be countered at any time during the telegraph; jam only at its end.
     if (attack === 'toner' && isCounter('toner', hand)) {
-      printerHp = Math.max(0, printerHp - TUNING.PRINTER_DAMAGE.toner);
-      play('blast');
-      resolve('interrupted');
+      hitPrinter(TUNING.PRINTER_DAMAGE.toner, 'blast', 'interrupted');
       return;
     }
     if (attack === 'tray' && isCounter('tray', hand)) {
-      printerHp = Math.max(0, printerHp - TUNING.PRINTER_DAMAGE.tray);
-      play('hit');
-      resolve('crit');
+      hitPrinter(TUNING.PRINTER_DAMAGE.tray, 'hit', 'crit');
       return;
     }
+  }
+
+  // The rules for one frame. The view is advanced separately, afterwards.
+  function step(dt, hand) {
+    lastHand = hand || emptyHand();
+
+    if (phase === 'over') {
+      overTime += dt;
+      if (overTime < TUNING.END_GUARD) return;
+      const action = ctx.kit.endScreenAction(ctx, lastHand);
+      if (action === 'again') api.start();
+      else if (action === 'exit') ctx.exit();
+      return;
+    }
+
+    if (healCooldown > 0) healCooldown = Math.max(0, healCooldown - dt);
+
+    if (phase === 'intro') {
+      timer -= dt;
+      if (timer <= EPS) enterIdle();
+      return;
+    }
+
+    if (phase === 'idle') {
+      maybeHeal(lastHand);
+      timer -= dt;
+      if (timer <= EPS) startTelegraph();
+      return;
+    }
+
+    if (phase === 'telegraph') {
+      maybeHeal(lastHand);
+      updateTelegraph(lastHand);
+      if (phase !== 'telegraph') return;
+      timer -= dt;
+      if (timer <= EPS) {
+        // The telegraph just ended.
+        if (attack === 'jam' && isCounter('jam', lastHand)) {
+          play('block');
+          view.event('blocked', {});
+          resolve('blocked');
+        } else if (attack === 'tray') {
+          view.event('missed', {});
+          resolve('missed');
+        } else {
+          hurtPlayer();
+        }
+      }
+      return;
+    }
+
+    if (phase === 'resolve') {
+      timer -= dt;
+      if (timer <= EPS) enterIdle();
+    }
+  }
+
+  function snapshot() {
+    return { phase, playerHp, printerHp, attack, winner, lastOutcome, healCooldown, timer, telegraphTime };
   }
 
   const api = {
@@ -180,197 +263,31 @@ export function createGame(ctx) {
       healCooldown = 0;
       timer = TUNING.INTRO_TIME;
       telegraphTime = 0;
-      clock = 0;
       overTime = 0;
+      view.reset();
     },
 
     update(dt, hand) {
-      lastHand = hand || emptyHand();
-      clock += dt;
+      step(dt, hand);
+      view.update(dt, snapshot(), lastHand);
+    },
 
+    draw(g) {
+      const s = snapshot();
+      view.draw(g, s, lastHand);
       if (phase === 'over') {
-        overTime += dt;
-        if (overTime < TUNING.END_GUARD) return;
-        const action = ctx.kit.endScreenAction(ctx, lastHand);
-        if (action === 'again') api.start();
-        else if (action === 'exit') ctx.exit();
-        return;
-      }
-
-      if (healCooldown > 0) healCooldown = Math.max(0, healCooldown - dt);
-
-      if (phase === 'intro') {
-        timer -= dt;
-        if (timer <= EPS) enterIdle();
-        return;
-      }
-
-      if (phase === 'idle') {
-        maybeHeal(lastHand);
-        timer -= dt;
-        if (timer <= EPS) startTelegraph();
-        return;
-      }
-
-      if (phase === 'telegraph') {
-        maybeHeal(lastHand);
-        updateTelegraph(lastHand);
-        if (phase !== 'telegraph') return;
-        timer -= dt;
-        if (timer <= EPS) {
-          // The telegraph just ended.
-          if (attack === 'jam' && isCounter('jam', lastHand)) {
-            play('block');
-            resolve('blocked');
-          } else if (attack === 'tray') {
-            resolve('missed');
-          } else {
-            hurtPlayer();
-          }
-        }
-        return;
-      }
-
-      if (phase === 'resolve') {
-        timer -= dt;
-        if (timer <= EPS) enterIdle();
+        const t = winner === 'player' ? TEXT.win : TEXT.lose;
+        ctx.kit.endScreen(g, ctx, lastHand || emptyHand(), { title: t.title, lines: t.lines });
       }
     },
 
-    draw(g) { drawScene(g, ctx, snapshot(), clock, lastHand); },
-
-    stop() { /* nothing held */ },
+    stop() { view.release(); },
 
     get state() {
       return { phase, playerHp, printerHp, attack, winner, lastOutcome, healCooldown };
     },
   };
 
-  function snapshot() {
-    return { phase, playerHp, printerHp, attack, winner, lastOutcome, healCooldown, timer, telegraphTime };
-  }
-
   api.start();
   return api;
-}
-
-// ---- Drawing ----
-
-function drawScene(g, ctx, s, clock, hand) {
-  const { kit, art, W, H } = ctx;
-  const PAL = kit.PAL;
-  const telegraphing = s.phase === 'telegraph';
-
-  // Desktop and window.
-  g.fillStyle = PAL.desk;
-  g.fillRect(0, 0, W, H);
-  kit.panel(g, 30, 20, 1220, 680, { title: meta.title });
-
-  // Left column: player HP.
-  kit.text(g, 'Você', 70, 112, { size: 28, bold: true });
-  for (let i = 0; i < TUNING.PLAYER_HP; i++) {
-    art.draw(g, 'heart', 210 + i * 54, 100, 46, { alpha: i < s.playerHp ? 1 : 0.25 });
-  }
-
-  // Printer HP.
-  kit.text(g, 'Impressora', 70, 182, { size: 28, bold: true });
-  kit.bar(g, 70, 196, 450, 36, s.printerHp / TUNING.PRINTER_HP, {
-    color: PAL.red, label: `${Math.max(0, s.printerHp)} / ${TUNING.PRINTER_HP}`,
-  });
-
-  // Status / hint box.
-  drawStatusBox(g, kit, s, hand);
-
-  // Readout of what the camera sees.
-  const seen = hand && hand.present ? (TEXT.poses[hand.pose] || TEXT.poses.none) : TEXT.noHand;
-  kit.text(g, `Detectando: ${seen}`, 70, 526, { size: 26, bold: true, color: PAL.blue });
-
-  // Coffee / heal indicator.
-  art.draw(g, 'coffee', 100, 600, 64);
-  kit.text(g, TEXT.heal, 150, 598, { size: 26, bold: true });
-  if (s.healCooldown > 0) {
-    kit.text(g, `Café esfriando: ${Math.ceil(s.healCooldown)} s`, 150, 636, { size: 22, color: PAL.red });
-  } else if (s.playerHp >= TUNING.PLAYER_HP) {
-    kit.text(g, 'Vida cheia', 150, 636, { size: 22, color: PAL.shadow });
-  } else {
-    kit.text(g, 'Pronto!', 150, 636, { size: 22, color: PAL.green });
-  }
-
-  // Printer and effects.
-  drawPrinter(g, art, s, clock, telegraphing);
-
-  if (s.phase === 'over') {
-    const won = s.winner === 'player';
-    const t = won ? TEXT.win : TEXT.lose;
-    kit.endScreen(g, ctx, hand || emptyHand(), { title: t.title, lines: t.lines });
-  }
-}
-
-function drawStatusBox(g, kit, s, hand) {
-  const PAL = kit.PAL;
-  const x = 70, y = 270, w = 560, h = 220;
-  kit.panel(g, x, y, w, h, { sunken: true });
-  const cx = x + w / 2;
-  if (s.phase === 'intro') {
-    kit.text(g, TEXT.intro, cx, y + 120, { size: 32, bold: true, align: 'center' });
-  } else if (s.phase === 'idle') {
-    kit.text(g, TEXT.idle, cx, y + 120, { size: 34, bold: true, align: 'center' });
-  } else if (s.phase === 'telegraph' && s.attack) {
-    kit.text(g, TEXT.names[s.attack], cx, y + 50, { size: 32, bold: true, align: 'center', color: PAL.red });
-    kit.text(g, TEXT.hints[s.attack], cx, y + 100, { size: 32, bold: true, align: 'center', color: PAL.blue });
-    const frac = s.telegraphTime > 0 ? s.timer / s.telegraphTime : 0;
-    kit.bar(g, x + 20, y + 125, w - 40, 30, frac, { color: PAL.red, label: 'Tempo' });
-    const need = TUNING.HOLD[s.attack];
-    const holding = hand && hand.present && hand.pose === TUNING.POSE[s.attack];
-    if (holding) {
-      kit.bar(g, x + 20, y + 170, w - 40, 30, Math.min(1, hand.poseHeld / need), {
-        color: PAL.green, label: 'Segure a pose',
-      });
-    }
-  } else if (s.lastOutcome) {
-    const good = s.lastOutcome === 'blocked' || s.lastOutcome === 'interrupted' || s.lastOutcome === 'crit';
-    const color = good ? PAL.green : (s.lastOutcome === 'hurt' ? PAL.red : PAL.shadow);
-    kit.text(g, TEXT.outcomes[s.lastOutcome], cx, y + 120, { size: 36, bold: true, align: 'center', color });
-  }
-}
-
-function drawPrinter(g, art, s, clock, telegraphing) {
-  const px = 940, py = 380;
-  const shakeX = telegraphing ? Math.sin(clock * 70) * 5 : 0;
-  const shakeY = telegraphing ? Math.cos(clock * 55) * 3 : 0;
-
-  let sprite = 'printer';
-  if (telegraphing && s.attack === 'tray') sprite = 'printer_open';
-  else if ((telegraphing && (s.attack === 'jam' || s.attack === 'toner')) || s.printerHp <= TUNING.ANGRY_HP) sprite = 'printer_angry';
-  art.draw(g, sprite, px + shakeX, py + shakeY, 400);
-
-  if (telegraphing) {
-    const prog = s.telegraphTime > 0 ? 1 - s.timer / s.telegraphTime : 0;
-    if (s.attack === 'jam') {
-      for (let i = 0; i < 3; i++) {
-        art.draw(g, 'paper_ball', 760 - i * 10, 330 + i * 50, 56 + prog * 30, { rot: clock * 6 + i });
-      }
-    } else if (s.attack === 'toner') {
-      art.draw(g, 'toner_blast', 770, 380, 60 + prog * 140);
-    }
-  } else if (s.phase === 'resolve' || s.phase === 'over') {
-    switch (s.lastOutcome) {
-      case 'blocked':
-        art.draw(g, 'shield', 690, 380, 200);
-        art.draw(g, 'paper_ball', 780, 380, 80, { rot: clock * 8 });
-        break;
-      case 'interrupted':
-        art.draw(g, 'shockwave', px - 40, py, 320);
-        break;
-      case 'crit':
-        art.draw(g, 'shockwave', px - 20, py, 380);
-        break;
-      case 'hurt':
-        if (s.attack === 'toner') art.draw(g, 'toner_blast', 690, 380, 170);
-        else art.draw(g, 'paper_ball', 690, 380, 110, { rot: clock * 8 });
-        break;
-      default:
-        break;
-    }
-  }
 }

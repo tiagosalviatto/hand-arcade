@@ -393,3 +393,16 @@ index/middle highlighted) and show clearly whether the blade is armed.
 
 `meta = { id: 'spell', title: 'Duelo de Feitiços', icon: 'icon_duel' }`. The game may import (read-only) `src/games/duel/printer.js`
 and `src/fx/fx.js` (`ease`, `spring`). Everything else as in contracts v3 section 12.
+
+## v5 — tutorials, slicing v3, old duel retired
+
+`duel` is retired: `GAMES = [rps, spell, slice]`; the printer rig now lives in `src/games/spell/printer.js`.
+
+| Path | Owner |
+|---|---|
+| `src/games/rps.js`, `src/games/rps/*.js`, `tests/rps.test.mjs` | RPS tutorial (SPEC.md section 5.1) |
+| `src/games/slice.js`, `src/games/slice/*.js`, `tests/slice.test.mjs` | Slicing v3 + tutorial (SPEC.md sections 5.1 and 5.2) |
+
+`src/games/spell.js` and `src/games/spell/*` are the reference for how a tutorial phase and its "Pular" button are built.
+`tests/review.test.mjs` and `tests/contract.test.mjs` are frozen: if one of them breaks because of the new tutorial phase or physics,
+report it precisely instead of editing it.

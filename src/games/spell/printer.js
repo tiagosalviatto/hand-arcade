@@ -6,7 +6,7 @@
 import {
   FONT, OUT, BEIGE, BEIGE_HI, BEIGE_LO, GREY_LO, SCREEN, WHITE,
   clamp01, lerp, fract, hash, withAlpha, px, box, poly, disc, star,
-} from './util.js';
+} from './printer-util.js';
 
 const BASE = 48; // squash pivot: the feet line
 

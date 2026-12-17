@@ -3,7 +3,7 @@
 //
 // Everything is animated from accumulated dt (dt === 0, a hit-stop, advances nothing). Cosmetic randomness
 // uses a small generator of our own; ctx.rng() is never touched (the printer's decisions use it).
-import { drawPrinter } from '../duel/printer.js';
+import { drawPrinter } from './printer.js';
 import {
   drawBackground, drawVignette, drawPrinterLayer, drawPlayerLayer, drawProjectiles, PLAYER_LV, PRINTER_LV,
 } from './scene.js';

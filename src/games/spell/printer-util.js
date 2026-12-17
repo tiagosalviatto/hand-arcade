@@ -1,4 +1,4 @@
-// Small drawing and math helpers shared by the duel modules. Pure: no DOM, no clock, no Math.random.
+// Small drawing and math helpers for the printer rig. Pure: no DOM, no clock, no randomness of its own.
 
 export const FONT = '"MS Sans Serif","Microsoft Sans Serif",Tahoma,Arial,sans-serif';
 

@@ -33,7 +33,7 @@ an unreadable pose goes to `retry` and does not change score or round; end-scree
 
 ---
 
-## 2. Duelo com a Impressora (`duel`) — you versus a possessed office printer
+## 2. Duelo com a Impressora (`duel`) — RETIRED (replaced by section 4, `spell`; kept here for history)
 
 Player HP 5. Printer HP 12. The printer loops: `idle` gap -> `telegraph` -> `resolve`.
 
@@ -215,3 +215,49 @@ with bots that switch signs at 0.8 / 1.1 / 1.4 s (`node tools/spell-bots.mjs`):
 - Bots (100 seeds): anticipating player 85% / 71% / 34% wins at 0.8 / 1.1 / 1.4 s, median fight ~49 s at 1.1 s; reacting only to the
   projectile launch 12% / 0% / 0%; spark spam <= 3%; charging undefended <= 1%; turtle and idle 0%.
   Known gap: at 1.4 s spark-only-with-defence (40%) edges out charged play (34%).
+
+---
+
+## 5. Tutorials (RPS and Slicing) and Slicing v3
+
+### 5.1 Tutorial phase (both games; same pattern as `spell`)
+
+- The first `start()` of a game instance enters `phase: 'tutorial'`; "Jogar de novo" (and any later `start()`) skips it.
+- The game object gains `skipTutorial()` (additive): jumps straight to the normal first phase. A "Pular" button (pinch) calls it.
+- Steps are interactive: the player DOES the thing once, with the hand outline of the required sign shown
+  (`ctx.ghost.poseHand` + `placeHand` + `draw`), a short Portuguese line, and a hold-progress bar. Nothing can be lost in the tutorial.
+- `state` gains `tutorialStep` (0-based, `-1` outside the tutorial).
+
+**RPS** steps: (0) Pedra: hold `fist` `tutorialHold` (0.6 s); (1) Papel: hold `palm`; (2) Tesoura: hold `victory`;
+(3) "Mostre o sinal no PÔ! — melhor de 3": an animated JO-KEN-PÔ demo beat, continues on its own after 3 s. Then `intro` as today.
+
+**Slicing** steps: (0) "Estique o indicador (ou indicador + médio) e feche o resto": blade armed (`point.active`) for 0.6 s;
+(1) "Corte com a ponta dos dedos": a practice item floats in the middle of the screen (no gravity, gentle bob) until it is cut;
+(2) "Não corte os comunicados!": a memo floats by for 3 s; cutting it only shows "Era um comunicado!" (no strike), then continue.
+Then `play` with a clean slate (score 0, strikes 0, time 0).
+
+### 5.2 Slicing v3 — use the whole screen (replaces the physics and size lines of section 3)
+
+Problem reported by the player: items only came from the bottom, barely rose and were already falling; no time to cut; the screen was not used.
+
+- **Size**: draw size 150 px (was 110); hit radius 84 px (was 64).
+- **Two spawn sides**, chosen with `ctx.rng()`: `bottom` (60%) and `top` (40%); never more than 3 in a row from the same side.
+  - `bottom`: starts just below the bottom edge at a random x in the middle 80% of the width, thrown up so its apex is between
+    12% and 40% of the screen height measured from the TOP (it travels through most of the screen), with sideways drift that keeps it on screen.
+  - `top`: starts just above the top edge at a random x in the middle 80%, moving down with a small initial speed and sideways drift;
+    it crosses the whole screen and leaves at the bottom.
+- **Air time**: gravity is low enough that, at the start of a run, a `bottom` item stays on screen at least 3.2 s and a `top` item
+  takes at least 3.0 s to cross. Compute launch speeds from the wanted apex / crossing time (do not hand-tune magic numbers).
+- **Pace ramp** (`paceAt(time)`): world speed factor for item motion goes from 0.75 at t=0 to 1.0 at t=60 s (linear, then constant):
+  slower at the beginning. Spawn interval 1.7 s -> 0.6 s over 90 s (was 1.2 -> 0.45). Group spawns after 30 s / 60 s as before.
+  The first item of a run always comes from the bottom, alone, at least 1.0 s after play starts.
+- **Miss rule** unchanged in meaning: hardware that leaves the screen through the bottom edge uncut = advertência; a memo that leaves costs
+  nothing. An item counts as "leaving" only after it has been on screen (a `top` item above the top edge has not left).
+- Memo probability, combo rule, 3 advertências -> `over`, scoring: unchanged.
+- `state.items` entries gain `from: 'top' | 'bottom'`.
+
+Required tests (additions): both sides occur and the 3-in-a-row cap holds over 300 spawns with a seeded rng; a `bottom` item's apex
+is within 12-40% from the top and it is on screen >= 3.2 s at t=0; a `top` item takes >= 3.0 s to cross at t=0 and leaves through the
+bottom; `paceAt` at 0 / 30 / 60 / 120 s; spawn interval at 0 / 45 / 90 / 120 s; first spawn rule; a `top` item is not a miss before
+entering the screen and is a miss when it exits uncut; hit radius 84 cuts where 64 would not; tutorial flow for each step, `skipTutorial()`,
+"Jogar de novo" skips the tutorial, a memo cut in the tutorial gives no strike; `update(0)` changes nothing; draw never throws in any tutorial step.

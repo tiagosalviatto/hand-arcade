@@ -17,8 +17,8 @@ test('handstate helpers', () => {
 });
 
 test('registry has the games in order', () => {
-  assert.deepEqual(GAMES.map((g) => g.meta.id), ['rps', 'duel', 'slice', 'spell']);
-  assert.equal(findGame('duel').meta.id, 'duel');
+  assert.deepEqual(GAMES.map((g) => g.meta.id), ['rps', 'spell', 'slice']);
+  assert.equal(findGame('spell').meta.id, 'spell');
   assert.equal(findGame('nope'), null);
 });
 

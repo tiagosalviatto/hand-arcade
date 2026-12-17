@@ -201,3 +201,9 @@ test('tolerates a missing hand argument and a bad dt', () => {
   assert.doesNotThrow(() => m.update(NaN, present()));
   assert.doesNotThrow(() => m.update(-1, null));
 });
+
+test('edgeExempt: a hand at the edge inside an exempt area is ok, not weak', () => {
+  const m = createTrackingMonitor({ edgeExempt: (h) => h.x > 0.9 && h.y < 0.1 });
+  assert.equal(m.update(0.016, makeHand({ present: true, x: 0.99, y: 0.02 })).state, 'ok');
+  assert.equal(m.update(0.016, makeHand({ present: true, x: 0.99, y: 0.5 })).state, 'weak');
+});

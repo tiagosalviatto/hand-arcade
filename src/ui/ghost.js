@@ -53,6 +53,7 @@ export const GHOST = {
 };
 
 // Layer timings (seconds).
+const RECONNECT_MIN = 0.15; // a gap shorter than this is a dropped camera frame, not a reconnection
 const AUTO_SHOW = 1.5;   // 'auto' mode: how long the outline stays after a (re)detection
 const LOST_FADE = 1.2;   // after the hand is lost: time to fade from fully visible to 0
 const FADE_IN = 8;       // visibility units per second when appearing
@@ -636,6 +637,7 @@ export function createGhostLayer({ W = 1280, H = 720 } = {}) {
   let have = false;        // pts holds a hand
   let lastPresent = false;
   let lastObserved = false;
+  let gapT = 0;            // seconds since the hand was last observed
   let vis = 0;
   let showT = 0;           // explicit show(): seconds left
   let autoT = 0;           // automatic show after a (re)detection: seconds left
@@ -724,7 +726,9 @@ export function createGhostLayer({ W = 1280, H = 720 } = {}) {
         have = true;
       }
 
-      if (observed && !lastObserved) autoT = AUTO_SHOW; // first detection or reconnection
+      // first detection or reconnection; a single dropped camera frame must not count as one
+      if (observed && !lastObserved && (!lastPresent || gapT >= RECONNECT_MIN)) autoT = AUTO_SHOW;
+      gapT = observed ? 0 : gapT + d;
       if (!present) autoT = 0;
 
       if (mode === 'off') {
@@ -732,7 +736,7 @@ export function createGhostLayer({ W = 1280, H = 720 } = {}) {
       } else if (mode === 'always') {
         vis = Math.min(1, vis + FADE_IN * d);
       } else if (present) {
-        const force = showT > 0 || autoT > 0 || hand.held || stateHint !== 'ok';
+        const force = showT > 0 || autoT > 0 || (hand.held && gapT >= RECONNECT_MIN) || stateHint !== 'ok';
         vis = force ? Math.min(1, vis + FADE_IN * d) : Math.max(0, vis - FADE_OUT * d);
       } else if (showT > 0) {
         vis = Math.min(1, vis + FADE_IN * d);

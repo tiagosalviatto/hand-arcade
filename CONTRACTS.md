@@ -317,3 +317,10 @@ Visual reference: `proposta/mock/desktop.js` (`frame(g, t)`), approved as is. Se
 - `createDesktop({ games, art, kit, sfx, fx })` keeps `update(dt, hand) -> id | null` and `draw(g, clockText, extra?)`;
   `iconRects(count)` stays exported. `CLOSE_RECT` unchanged. `createLifecycle` API unchanged.
 - Everything still importable in Node; the shell tests run with `fakeG()`.
+
+### v2 notes added after the stage 1 review
+
+- `createTrackingMonitor({ edgeExempt })`: optional `(hand) => boolean`; where it returns true the edge rule does not make the state `weak` (the shell exempts the close button).
+- Ghost layer: a gap shorter than 0.15 s without observation is a dropped camera frame, not a reconnection, and does not show the outline.
+- `desktop.update(dt, hand, tracking?)`, `createDesktop({ ..., ghost? })` returns `{ update, draw, enter, hovered, opening }`; `createCursor({ fx }?)` returns `{ update(dt, hand, tracking, hot), draw(g, hand) }`.
+- After an auto-pause the shell hides the `poseHeld` accumulated during the pause from the game, and calls `fx.clear()` whenever a game opens or closes.

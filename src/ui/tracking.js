@@ -13,6 +13,8 @@ export const TUNING = {
   pauseAfter: 1.0,
   // Seconds the hand must be continuously back (ok or weak) before `paused` turns off.
   resumeHold: 0.6,
+  // Optional (hand) => boolean: positions where being near the edge is intended (the close button).
+  edgeExempt: null,
 };
 
 export function createTrackingMonitor(opts) {
@@ -27,6 +29,7 @@ export function createTrackingMonitor(opts) {
 
   function edgeWeak(hand) {
     const e = P.weakEdge;
+    if (typeof P.edgeExempt === 'function' && P.edgeExempt(hand)) return false;
     return hand.x < e || hand.x > 1 - e || hand.y < e || hand.y > 1 - e;
   }
 

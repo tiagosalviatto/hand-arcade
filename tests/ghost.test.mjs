@@ -256,7 +256,9 @@ test('auto: a hand that is held stays visible; after loss it fades over ~1.2 s',
   const hand = landmarkHand();
   run(layer, 3, hand);
   assert.equal(layer.visible(), 0);
-  run(layer, 0.25, { ...hand, held: true });
+  run(layer, 0.1, { ...hand, held: true });
+  assert.equal(layer.visible(), 0, 'a dropped frame or two does not flash the outline');
+  run(layer, 0.35, { ...hand, held: true });
   assert.ok(layer.visible() > 0.99);
   layer.update(DT, NONE);
   assert.ok(layer.visible() > 0.95);

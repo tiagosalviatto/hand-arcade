@@ -10,6 +10,9 @@ import * as kit from './ui/kit.js';
 import { createLifecycle } from './ui/lifecycle.js';
 import { createDesktop } from './ui/desktop.js';
 import { createCursor, CLOSE_RECT, drawCloseButton } from './ui/cursor.js';
+import { createFx } from './fx/fx.js';
+import { createGhostLayer, drawHandGhost, poseHand, placeHand } from './ui/ghost.js';
+import { createTrackingMonitor } from './ui/tracking.js';
 
 const W = 1280;
 const H = 720;
@@ -19,6 +22,24 @@ const ERROR_PANEL = { x: 320, y: 190, w: 640, h: 300 };
 const ERROR_WRAP = 52;
 
 const LOAD_TIMEOUT_MS = 25000;
+
+export const TUNING = {
+  pauseDim: 'rgba(0,15,20,0.58)',   // dim laid over a paused game
+  pauseTitle: 'Mostre a mão para continuar',
+  pauseTitleMouse: 'Volte o mouse para a tela',
+  pauseResumeText: 'Continuando…',
+  pauseTitleY: 120,
+  pauseTargetX: W / 2,              // centre of the outline target
+  pauseTargetY: 400,
+  pauseTargetSize: 330,
+  pausePulseSpeed: 4.5,             // rad/s of the target outline pulse
+  pauseRingRadius: 220,             // resume countdown ring
+  fadeInTime: 0.22,                 // s: veil fading out after a game opens
+  fadeInColor: '#12303a',
+  fadeOutTime: 0.3,                 // s: veil fading out after a game closes
+  fadeOutColor: '#000000',
+  fadeOutAlpha: 0.75,
+};
 
 // Browser/library errors arrive in English; show the player a Portuguese explanation.
 function friendlyError(raw) {
@@ -60,24 +81,39 @@ function boot() {
   const inputParam = params.get('input') === 'mouse' ? 'mouse' : 'camera';
   const gameParam = params.get('game');
 
+  const motionQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  const reducedMotion = params.get('motion') === 'reduced' || !!(motionQuery && motionQuery.matches);
+
   const sfx = createSfx();
   const art = { draw: drawSprite };
-  const desktop = createDesktop({ games: GAMES, art, kit, sfx });
-  const cursor = createCursor();
+  const fx = createFx({ rng: Math.random, reducedMotion });
+  const ghost = createGhostLayer({ W, H });
+  // Reaching into the corner for the close button is intended, not weak tracking.
+  const monitor = createTrackingMonitor({
+    edgeExempt: (h) => !!lifecycle.current() && kit.hit(h, CLOSE_RECT.x, CLOSE_RECT.y, CLOSE_RECT.w, CLOSE_RECT.h),
+  });
+  const desktop = createDesktop({ games: GAMES, art, kit, sfx, fx, ghost });
+  const cursor = createCursor({ fx });
+  const ghostApi = { draw: drawHandGhost, poseHand, placeHand, layer: ghost };
   const lifecycle = createLifecycle({
     games: GAMES,
-    makeCtx: (exit) => ({ W, H, rng: Math.random, sfx, art, kit, exit }),
+    makeCtx: (exit) => ({ W, H, rng: Math.random, sfx, art, kit, exit, fx, ghost: ghostApi }),
   });
+
+  if (motionQuery && params.get('motion') !== 'reduced' && typeof motionQuery.addEventListener === 'function') {
+    motionQuery.addEventListener('change', (ev) => fx.setReducedMotion(ev.matches));
+  }
 
   let input = null;
   let startError = null;
-  const arcade = { lifecycle, input: null };
+  const arcade = { lifecycle, input: null, fx, ghost, tracking: monitor, desktop };
   window.__arcade = arcade;
 
   let inputKind = null;
   function startInput(kind) {
     inputKind = kind;
     startError = null;
+    monitor.reset();
     const source = kind === 'mouse' ? createMouseSource(canvas) : createCameraSource();
     input = createHandInput(source);
     arcade.input = input;
@@ -100,8 +136,35 @@ function boot() {
     startInput('mouse');
   }
 
+  // A short full-screen veil softens the cut between desktop and game (both directions).
+  const veil = { a: 0, rate: 0, color: '#000000' };
+  let trackedOpen = false;    // a game was open at the last syncOpen()
+  let pausedBefore = false;   // the game was auto-paused last frame
+  let heldBase = 0;           // poseHeld accumulated during a pause, hidden from the game
+
+  function syncOpen(closeSound) {
+    const open = !!lifecycle.current();
+    if (open !== trackedOpen) fx.clear(); // effects never carry over between desktop and game
+    if (open && !trackedOpen) {
+      veil.a = 1; veil.rate = 1 / TUNING.fadeInTime; veil.color = TUNING.fadeInColor;
+    } else if (!open && trackedOpen) {
+      if (closeSound) sfx.play('close');
+      sfx.play('whoosh');
+      desktop.enter();
+      veil.a = TUNING.fadeOutAlpha; veil.rate = TUNING.fadeOutAlpha / TUNING.fadeOutTime; veil.color = TUNING.fadeOutColor;
+      pausedBefore = false;
+    }
+    trackedOpen = open;
+  }
+
+  function closeGame(closeSound) {
+    lifecycle.close();
+    syncOpen(closeSound);
+  }
+
   startInput(inputParam);
   if (gameParam) lifecycle.open(gameParam);
+  trackedOpen = !!lifecycle.current(); // opened from the URL: no fade, nothing to close yet
 
   // Unlock audio on first user gesture.
   const unlock = () => {
@@ -113,7 +176,7 @@ function boot() {
   window.addEventListener('keydown', unlock);
 
   window.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape' && lifecycle.current()) lifecycle.close();
+    if (ev.key === 'Escape' && lifecycle.current()) closeGame(true);
     if ((ev.key === 'm' || ev.key === 'M') && inputKind !== 'mouse') switchToMouse();
   });
 
@@ -159,6 +222,45 @@ function boot() {
     kit.text(g, LOADING_TEXT, W / 2, H - 118, { size: 24, align: 'center', baseline: 'middle' });
   }
 
+  // Auto-pause: dim, a pulsing palm target, and the resume countdown ring. Drawn in two parts so the
+  // hand outline (drawn in between) stays on top of the dim.
+  const pauseUnit = poseHand('palm', 0);
+  const pausePts = [];
+  const pauseOpts = { state: 'ok', alpha: 1 };
+  function drawPauseDim() {
+    g.fillStyle = TUNING.pauseDim;
+    g.fillRect(0, 0, W, H);
+  }
+  function drawPauseTarget(t, tr) {
+    const cx = TUNING.pauseTargetX;
+    const cy = TUNING.pauseTargetY;
+    const back = tr.resume > 0;
+    kit.shadowText(g, inputKind === 'mouse' ? TUNING.pauseTitleMouse : TUNING.pauseTitle, W / 2, TUNING.pauseTitleY, 46, '#ffffff');
+    const pulse = 0.5 + 0.5 * Math.sin(t * TUNING.pausePulseSpeed);
+    kit.placePoints(pausePts, pauseUnit, cx, cy, TUNING.pauseTargetSize * (back ? 1 : 1 + 0.025 * pulse));
+    pauseOpts.state = back ? 'ok' : 'weak';
+    pauseOpts.alpha = back ? 0.9 : 0.55 + 0.45 * pulse;
+    drawHandGhost(g, pausePts, pauseOpts);
+    // resume countdown ring
+    const R = TUNING.pauseRingRadius;
+    g.save();
+    g.lineCap = 'round';
+    g.beginPath();
+    g.arc(cx, cy, R, 0, Math.PI * 2);
+    g.strokeStyle = 'rgba(0,0,0,0.38)';
+    g.lineWidth = 12;
+    g.stroke();
+    if (back) {
+      g.beginPath();
+      g.arc(cx, cy, R, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, tr.resume));
+      g.strokeStyle = '#3ddc5a';
+      g.lineWidth = 9;
+      g.stroke();
+    }
+    g.restore();
+    if (back) kit.shadowText(g, TUNING.pauseResumeText, cx, cy + R + 44, 30, '#8dffb0');
+  }
+
   let setStatus = '';
   function showStatus(str) {
     if (str !== setStatus) { setStatus = str; statusEl.textContent = str; }
@@ -178,10 +280,13 @@ function boot() {
       // A crashing game must not freeze the whole room: close it and keep the loop alive.
       console.error('[hand-arcade] frame error:', e);
       try { lifecycle.close(); } catch (e2) { /* ignore */ }
+      try { syncOpen(false); } catch (e3) { /* ignore */ }
     } finally {
       window.requestAnimationFrame(frame);
     }
   }
+
+  const trackingStyle = (state) => (state === 'weak' ? 'weak' : state === 'lost' ? 'lost' : 'ok');
 
   let audioTried = false;
   function step(t, dt) {
@@ -189,8 +294,12 @@ function boot() {
     const status = input.status();
     if (status === 'ready' && !audioTried) { audioTried = true; sfx.unlock(); }
     const hand = input.read(t);
-    const wasOpen = !!lifecycle.current();
 
+    // A frame that crashed half-way may have left the canvas state dirty.
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = 'source-over';
+    g.setLineDash([]);
     g.clearRect(0, 0, W, H);
     canvas.style.cursor = err ? 'default' : 'none';
 
@@ -198,23 +307,80 @@ function boot() {
       showStatus(err);
       desktop.draw(g, clockString());
       drawError(err);
-    } else {
-      showStatus(status === 'loading' ? LOADING_TEXT : '');
-      if (wasOpen) lifecycle.update(dt, hand);
+      return;
+    }
+    showStatus(status === 'loading' ? LOADING_TEXT : '');
+
+    // read hand -> monitor -> fx -> ghost -> game/desktop
+    const tr = monitor.update(dt, hand);
+    fx.update(dt);
+    ghost.update(dt, hand);
+    const gdt = dt * fx.timeScale();
+
+    const wasOpen = !!lifecycle.current();
+    const paused = wasOpen && tr.paused;
+    if (wasOpen) {
+      if (paused && !pausedBefore) sfx.play('lost');
+      else if (!paused && pausedBefore) sfx.play('resume');
+    }
+    // The tracker kept counting poseHeld during the pause: a pose held through the resume countdown
+    // must not count as already held by the game.
+    if (!paused && pausedBefore) heldBase = hand.poseHeld;
+    if (hand.poseHeld < heldBase) heldBase = 0;
+    pausedBefore = paused;
+
+    const gameHand = heldBase > 0 ? { ...hand, poseHeld: hand.poseHeld - heldBase } : hand;
+    if (wasOpen && !paused) lifecycle.update(gdt, gameHand);
+    syncOpen(false); // the game may have ended itself through ctx.exit()
+
+    let hotClose = false;
+    if (lifecycle.current()) {
+      hotClose = !paused && kit.hit(hand, CLOSE_RECT.x, CLOSE_RECT.y, CLOSE_RECT.w, CLOSE_RECT.h);
+      if (hotClose && hand.pinchStart) { closeGame(true); hotClose = false; }
+    }
+
+    let hot = false;
+    fx.begin(g);
+    try {
       if (lifecycle.current()) {
         lifecycle.draw(g);
-        const hot = kit.hit(hand, CLOSE_RECT.x, CLOSE_RECT.y, CLOSE_RECT.w, CLOSE_RECT.h);
-        drawCloseButton(g, kit, art, hot);
-        if (hot && hand.pinchStart) { lifecycle.close(); sfx.play('close'); }
       } else {
         // a game that just closed this frame must not let the same pinch open an icon
-        const id = wasOpen ? null : desktop.update(dt, hand);
+        const id = wasOpen ? null : desktop.update(gdt, hand, tr);
         desktop.draw(g, clockString());
+        hot = desktop.hovered() >= 0;
         if (id) lifecycle.open(id);
         if (status === 'loading') drawLoading();
       }
-      cursor.draw(g, hand);
+      fx.draw(g);
+    } finally {
+      fx.end(g);
     }
+    fx.drawOverlay(g, W, H);
+    syncOpen(false); // a game that exits while drawing
+
+    if (lifecycle.current()) {
+      drawCloseButton(g, kit, art, hotClose);
+      hot = hotClose;
+    }
+
+    const paintPause = paused && !!lifecycle.current();
+    if (paintPause) drawPauseDim();
+    ghost.draw(g, hand, { state: trackingStyle(tr.state) });
+    if (paintPause) drawPauseTarget(t, tr);
+
+    if (veil.a > 0) {
+      veil.a = Math.max(0, veil.a - veil.rate * dt);
+      if (veil.a > 0) {
+        g.globalAlpha = veil.a;
+        g.fillStyle = veil.color;
+        g.fillRect(0, 0, W, H);
+        g.globalAlpha = 1;
+      }
+    }
+
+    cursor.update(dt, hand, tr, hot);
+    cursor.draw(g, hand);
   }
   window.requestAnimationFrame(frame);
 }

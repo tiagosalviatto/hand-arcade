@@ -133,3 +133,40 @@ export function endScreenAction(ctx, hand) {
   if (hit(hand, e.x, e.y, e.w, e.h)) return 'exit';
   return null;
 }
+
+// ---------------------------------------------------------------------------
+// Shell v2 additions (additive: nothing above changes).
+
+// Bold text with a hard black drop shadow, centred. Used by the shell for titles on busy backgrounds.
+export function shadowText(g, str, x, y, size, color, opts = {}) {
+  const off = Math.max(2, Math.round(size / 16));
+  text(g, str, x + off, y + off, { size, color: '#000000', bold: true, align: 'center', baseline: 'middle', ...opts });
+  text(g, str, x, y, { size, color, bold: true, align: 'center', baseline: 'middle', ...opts });
+}
+
+// Writes `pts` (unit-box points, e.g. ghost.poseHand) scaled to `size` px, centred on (cx, cy) and
+// rotated by `rot`, into `out` (an array of {x, y}, grown on demand). No allocation once `out` has 21 entries.
+export function placePoints(out, pts, cx, cy, size, rot = 0) {
+  const cs = Math.cos(rot);
+  const sn = Math.sin(rot);
+  for (let i = 0; i < pts.length; i++) {
+    const x = (pts[i].x - 0.5) * size;
+    const y = (pts[i].y - 0.5) * size;
+    const o = out[i] || (out[i] = { x: 0, y: 0 });
+    o.x = cx + x * cs - y * sn;
+    o.y = cy + x * sn + y * cs;
+  }
+  out.length = pts.length;
+  return out;
+}
+
+// out[i] = a[i] + (b[i] - a[i]) * k, for unit-box or px points alike. Same no-allocation rule as placePoints.
+export function lerpPoints(out, a, b, k) {
+  for (let i = 0; i < a.length; i++) {
+    const o = out[i] || (out[i] = { x: 0, y: 0 });
+    o.x = a[i].x + (b[i].x - a[i].x) * k;
+    o.y = a[i].y + (b[i].y - a[i].y) * k;
+  }
+  out.length = a.length;
+  return out;
+}

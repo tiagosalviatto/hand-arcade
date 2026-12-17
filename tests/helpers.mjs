@@ -63,6 +63,19 @@ export function fakeKit() {
   };
 }
 
+// No-op FX engine (CONTRACTS.md section 8). `fx.log` records the calls made by a game.
+export function fakeFx() {
+  const log = [];
+  const rec = (name) => (...args) => { log.push([name, ...args]); };
+  return {
+    log,
+    update() {}, burst: rec('burst'), ring: rec('ring'), flash: rec('flash'), shake: rec('shake'),
+    hitStop: rec('hitStop'), floatText: rec('floatText'),
+    timeScale() { return 1; }, offset() { return { x: 0, y: 0 }; },
+    begin() {}, end() {}, draw() {}, drawOverlay() {}, clear() {}, count() { return 0; }, setReducedMotion() {},
+  };
+}
+
 // Game context for tests. ctx.log records sfx plays, art draws and exits.
 export function fakeCtx(opts = {}) {
   const log = { sfx: [], art: [], exits: 0 };
@@ -72,6 +85,8 @@ export function fakeCtx(opts = {}) {
     sfx: { play(name) { log.sfx.push(name); } },
     art: opts.art || { draw(g, name) { log.art.push(name); } },
     kit: opts.kit || fakeKit(),
+    fx: opts.fx || fakeFx(),
+    ghost: { draw() {}, poseHand() { return []; }, placeHand() { return []; }, layer: null },
     exit() { log.exits += 1; },
     log,
   };

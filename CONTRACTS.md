@@ -182,3 +182,138 @@ Sound names (exact): `click`, `open`, `close`, `countdown`, `go`, `win`, `lose`,
 - `src/ui/lifecycle.js` (pure, Node-testable): `createLifecycle({ games, makeCtx })` ->
   `{ open(id), close(), current(), update(dt, hand), draw(g) }`. `open` calls `createGame(ctx)` then `start()`;
   `close` calls `stop()`. `ctx.exit()` triggers `close()`.
+
+---
+
+# Contracts v2 — UX revamp, stage 1 (hand outline, shell, effects)
+
+Everything above still holds. v2 only ADDS. The three games are NOT touched in stage 1 and must keep
+working unchanged (all existing tests keep passing).
+
+## v2 file ownership (stage 1)
+
+| Path | Owner |
+|---|---|
+| `CONTRACTS.md`, `src/core/handstate.js`, `tests/helpers.mjs`, `tests/contract.test.mjs` | Orchestrator |
+| `src/fx/fx.js`, `tests/fx.test.mjs`, `src/art/sfx.js`, `tests/art.test.mjs` | FX + audio |
+| `src/ui/ghost.js`, `src/ui/tracking.js`, `src/core/tracker.js`, `src/core/hand.js`, `src/core/sources/*.js`, `tests/ghost.test.mjs`, `tests/tracking.test.mjs`, `tests/hand.test.mjs` | Hand outline |
+| `index.html`, `css/*`, `src/main.js`, `src/ui/desktop.js`, `src/ui/cursor.js`, `src/ui/lifecycle.js`, `src/ui/kit.js`, `tests/shell.test.mjs` | Shell v2 |
+
+`proposta/mock/*.js` are the APPROVED visual prototypes. They are the visual reference: port from them,
+never import them from `src/`, never edit them.
+
+## 7. HandState v2 (added fields)
+
+```js
+{
+  ...v1 fields,
+  held: false,        // present, but the latest frame had no observation of the primary hand (inside lostGrace)
+  aspect: 4 / 3,      // width/height of the source image the landmarks came from
+  landmarks: null,    // primary hand: 21 x {x, y}, or null when the source has no landmarks (mouse)
+  hands: [ { ...v1 fields, held, landmarks } ]
+}
+```
+
+Landmark coordinates use the SAME mapping as `x`/`y` (mirrored, boxMargin stretched) but are NOT clamped
+and NOT smoothed: `lx = ((1 - lm.x) - m) / (1 - 2m)`, `ly = (lm.y - m) / (1 - 2m)`. MediaPipe index order
+(0 wrist, 4 thumb tip, 8 index tip, 12 middle tip, 16 ring tip, 20 pinky tip).
+
+- `RawHand` gains optional `landmarks` (already mapped as above). `reduceLandmarks` fills it.
+- `rawFrame` gains optional `aspect`. The camera source sets it from `video.videoWidth / video.videoHeight`.
+- While a hand is held (no observation) its last landmarks are kept.
+- `emptyHand()` / `makeHand()` include the new fields (done by the orchestrator).
+
+## 8. FX engine (`src/fx/fx.js`) — pure, Node-testable, no DOM, no clock, no Math.random
+
+```js
+export const TUNING = { maxParticles: 600, shakeMax: 18, shakeDecay: 1.6, hitStopMax: 0.12, /* ... documented */ };
+export const ease = { linear, inQuad, outQuad, inOutQuad, outCubic, inCubic, inOutCubic, outBack, outElastic, outBounce };  // (k 0..1) -> number
+export function spring(state, target, dt, { stiffness = 170, damping = 22 } = {})   // state {x, v}, mutated and returned; stable for dt <= 0.05
+export function createFx({ rng, reducedMotion = false } = {}) -> {
+  update(dt),                 // REAL dt. Advances everything. Particles/rings/texts do not move while a hit-stop is running.
+  burst(x, y, opts?),         // opts: { count=12, colors=['#fff'], speed=[120,360], angle=0, spread=Math.PI*2,
+                              //         life=[0.3,0.7], size=[3,7], gravity=900, drag=1.5, shape='square'|'circle'|'spark'|'paper',
+                              //         spin=0, blend='normal'|'add' }
+  ring(x, y, opts?),          // expanding ring: { r0=8, r1=90, life=0.35, color='#fff', width=4 }
+  flash(color = '#fff', alpha = 0.6, life = 0.15),     // full-screen flash, drawn by drawOverlay
+  shake(trauma),              // adds 0..1 (clamped to 1). Offset = shakeMax * trauma^2 * noise. Decays linearly.
+  hitStop(seconds),           // clamped to TUNING.hitStopMax; overlapping calls take the max, never add up
+  floatText(x, y, str, opts?),// { color='#fff', size=28, life=0.8, rise=60 }
+  timeScale(),                // 0 while a hit-stop is running, else 1. The shell multiplies the GAME dt by this.
+  offset(),                   // { x, y } current shake offset in px
+  begin(g), end(g),           // g.save()+translate(offset) / g.restore(). Wrap the world drawing.
+  draw(g),                    // particles, rings, float texts (call between begin/end, after the world)
+  drawOverlay(g, W, H),       // flashes (call after end)
+  clear(), count(),           // count() = live particles
+  setReducedMotion(bool)
+}
+```
+
+Rules: never exceed `maxParticles` (oldest are recycled); no allocation per particle per frame (pool);
+`reducedMotion` => no shake, no hit-stop, particle counts halved, flash alpha capped at 0.25.
+Unknown `shape`/`blend` values fall back to the default, never throw. Drawing uses only Canvas 2D calls
+that `fakeG()` accepts.
+
+New sounds added to `SOUNDS` (same synthesis rules as v1): `hover`, `detect`, `lost`, `resume`, `whoosh`, `pop`.
+
+## 9. Hand outline (`src/ui/ghost.js`) and tracking monitor (`src/ui/tracking.js`)
+
+Visual reference: `proposta/mock/ghost.js` (`drawHandGhost`, `syntheticHand`, `placeHand`, `GHOST_STATES`).
+
+```js
+// src/ui/ghost.js — importable in Node; any offscreen canvas is created lazily and guarded.
+//   With a context that cannot do offscreen compositing (fakeG, no document) it draws directly and never throws.
+export const GHOST = { ok: {...}, weak: {...}, lost: {...} };          // colour/alpha per tracking state
+export function poseHand(pose, t = 0) -> 21 x {x, y}                 // synthetic hand in a unit box, for 'none'|'fist'|'palm'|'victory'|'thumb_up'|'point'|'pinch'
+export function placeHand(points, cx, cy, size, { mirror = false, rot = 0 } = {}) -> 21 x {x, y} in px
+export function drawHandGhost(g, pts, opts?)                         // pts in px. opts: { state='ok', alpha=1, glow=true, color?, highlight?: string[] (finger names), lineWidth? }
+export function createGhostLayer({ W = 1280, H = 720 } = {}) -> {
+  update(dt, hand),          // smooths the 21 points, runs the show/hide fade
+  show(seconds = 1.5),       // force it visible for a while (detection, reconnection, a game asking for it)
+  setMode(mode),             // 'auto' (default: visible on first detection, on reconnection, while tracking is weak/lost,
+                             //          and after show(); otherwise faded out) | 'always' | 'off'
+  draw(g, hand, { state = 'ok', alpha = 1 } = {}),
+  points(),                  // current smoothed 21 px points or null
+  visible()                  // current fade 0..1
+}
+```
+
+Placement rule (so outline and cursor always agree): take the landmark palm centre (mean of 0,5,9,13,17),
+and draw each point at `px = hand.x*W + (lx - cx) * hand.aspect * S`, `py = hand.y*H + (ly - cy) * S`,
+with `S = H * GHOST scale constant` (correct proportions: the source image is 4:3, the canvas 16:9).
+When `hand.landmarks` is null (mouse), use `poseHand(hand.pinch ? 'pinch' : hand.pose)` placed at the hand position.
+After a hand is lost the outline stays at its last points in the `lost` style and fades.
+
+```js
+// src/ui/tracking.js — pure
+export const TUNING = { weakEdge: 0.04, lostAfter: 0.0, pauseAfter: 1.0, resumeHold: 0.6 /* documented */ };
+export function createTrackingMonitor(opts?) -> {
+  update(dt, hand) -> {
+    state: 'never' | 'ok' | 'weak' | 'lost',   // never: no hand seen since start. weak: hand.held, or hand within weakEdge of a canvas edge
+    since,                 // seconds in the current state
+    justFound, justLost,   // true only on the transition frame (never->ok counts as justFound)
+    paused,                // true once lost for pauseAfter; stays true until the hand has been ok/weak for resumeHold
+    resume                 // 0..1 progress of the resumeHold countdown while paused and a hand is back, else 0
+  },
+  reset()
+}
+```
+
+## 10. Shell v2 (`src/main.js`, `src/ui/*`, `index.html`, `css/*`)
+
+Visual reference: `proposta/mock/desktop.js` (`frame(g, t)`), approved as is. Selection is **pinch only** (no dwell).
+
+- One shared `fx = createFx({ rng: Math.random, reducedMotion })`, one `ghost = createGhostLayer()`, one tracking monitor.
+- `reducedMotion` = `?motion=reduced` or `matchMedia('(prefers-reduced-motion: reduce)')`.
+- Frame order: read hand -> monitor.update -> `fx.update(dt)` -> game/desktop update with `dt * fx.timeScale()`
+  (skipped entirely while `paused` and a game is open) -> `fx.begin` -> world draw -> `fx.draw` -> `fx.end`
+  -> `fx.drawOverlay` -> ghost -> pause overlay -> cursor.
+- Auto-pause: while a game is open and the monitor says `paused`, the game is not updated; a dim overlay shows
+  "Mostre a mão para continuar", the outline target, and the resume countdown. The close button still works after resume only.
+- Desktop: animated wallpaper, icons with hover lift / magnet highlight, window-open transition when a game starts,
+  taskbar tray widget with a mini outline + status text (`Mão detectada` / `Rastreio fraco` / `Sem mão`),
+  first-detection sequence, pinch burst on the cursor, toast messages. Sounds: `hover`, `detect`, `lost`, `resume`, `whoosh`, `pop`.
+- Game `ctx` gains `fx` and `ghost: { draw: drawHandGhost, poseHand, placeHand, layer }` (used by the games in stage 2).
+- `createDesktop({ games, art, kit, sfx, fx })` keeps `update(dt, hand) -> id | null` and `draw(g, clockText, extra?)`;
+  `iconRects(count)` stays exported. `CLOSE_RECT` unchanged. `createLifecycle` API unchanged.
+- Everything still importable in Node; the shell tests run with `fakeG()`.

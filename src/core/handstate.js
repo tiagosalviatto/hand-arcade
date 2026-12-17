@@ -1,4 +1,4 @@
-// HandState: the per-frame hand snapshot every game receives. See CONTRACTS.md section 1.
+// HandState: the per-frame hand snapshot every game receives. See CONTRACTS.md sections 1 and 7.
 
 export const POSES = ['none', 'fist', 'palm', 'victory', 'thumb_up', 'point'];
 
@@ -10,6 +10,7 @@ export function emptyHand() {
     vx: 0, vy: 0, speed: 0,
     pinch: false, pinchStart: false, pinchEnd: false, pinchDist: 1,
     pose: 'none', poseHeld: 0,
+    held: false, aspect: 4 / 3, landmarks: null,
     hands: [],
   };
 }
@@ -23,6 +24,7 @@ export function makeHand(partial = {}) {
     h.hands = [{
       x: h.x, y: h.y, vx: h.vx, vy: h.vy, speed: h.speed,
       pinch: h.pinch, pose: h.pose, handedness: 'Right',
+      id: 1, held: h.held, landmarks: h.landmarks,
     }];
   }
   return h;

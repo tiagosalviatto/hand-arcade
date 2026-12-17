@@ -6,6 +6,9 @@ import { TAU, lerp, seg, easeOutCubic, hash, poly } from './util.js';
 
 const H = 720;
 const W = 1280;
+
+// Item draw size the debris recipes and streaks below were designed for; the game passes size / REF_SIZE as `scale`.
+export const REF_SIZE = 110;
 const DESK_SURFACE = 668;
 
 // Debris recipes per item kind (ported from the approved prototype).
@@ -56,7 +59,8 @@ function makeShard() {
   return { alive: false, shape: 'tri', x: 0, y: 0, vx: 0, vy: 0, g: 900, sz: 8, rot: 0, w: 0, life: 1, age: 0, col: '#fff', ph: 0 };
 }
 
-export function createEffects(rng) {
+// `scale` = item draw size / 110 (the size the debris recipes and streaks were drawn for).
+export function createEffects(rng, scale = 1) {
   const shards = [];
   for (let i = 0; i < MAX_SHARDS; i++) shards.push(makeShard());
   let sNext = 0;
@@ -93,16 +97,16 @@ export function createEffects(rng) {
         const s = shards[sNext];
         sNext = (sNext + 1) % MAX_SHARDS;
         const ang = gr.up ? -Math.PI / 2 + (rng() - 0.5) * 2.4 : rng() * TAU;
-        const spd = lerp(gr.spd[0], gr.spd[1], rng());
+        const spd = lerp(gr.spd[0], gr.spd[1], rng()) * scale;
         s.alive = true;
         s.age = 0;
         s.shape = gr.shape;
-        s.x = px + Math.cos(ang) * 8;
-        s.y = py + Math.sin(ang) * 8;
+        s.x = px + Math.cos(ang) * 8 * scale;
+        s.y = py + Math.sin(ang) * 8 * scale;
         s.vx = vx * 0.5 + Math.cos(ang) * spd;
         s.vy = vy * 0.5 + Math.sin(ang) * spd;
         s.g = gr.g;
-        s.sz = lerp(gr.sz[0], gr.sz[1], rng());
+        s.sz = lerp(gr.sz[0], gr.sz[1], rng()) * scale;
         s.rot = rng() * TAU;
         s.w = (rng() - 0.5) * 16;
         s.life = lerp(gr.life[0], gr.life[1], rng());
@@ -210,8 +214,8 @@ export function createEffects(rng) {
     const tau = c.age;
     if (tau > SLASH_LIFE) return;
     const k = tau / SLASH_LIFE;
-    const len = 330 * (0.6 + 0.4 * easeOutCubic(Math.min(1, k * 3)));
-    const wd = 11 * (1 - k);
+    const len = 330 * scale * (0.6 + 0.4 * easeOutCubic(Math.min(1, k * 3)));
+    const wd = 11 * scale * (1 - k);
     const dx = Math.cos(c.th);
     const dy = Math.sin(c.th);
     const nx = -dy;
@@ -240,11 +244,11 @@ export function createEffects(rng) {
     g.lineJoin = 'round';
     for (let b = 0; b < 4; b++) {
       const ang = hash(c.seed * 5 + b * 2.3 + frame * 0.7) * TAU;
-      const len = 60 + hash(b * 3.1 + frame + c.seed) * 55;
+      const len = (60 + hash(b * 3.1 + frame + c.seed) * 55) * scale;
       const pts = [[c.x, c.y]];
       for (let i = 1; i <= 5; i++) {
         const d = (len * i) / 5;
-        const jit = (hash(b * 11 + i * 1.7 + frame * 3 + c.seed) - 0.5) * 26;
+        const jit = (hash(b * 11 + i * 1.7 + frame * 3 + c.seed) - 0.5) * 26 * scale;
         pts.push([c.x + Math.cos(ang) * d - Math.sin(ang) * jit, c.y + Math.sin(ang) * d + Math.cos(ang) * jit]);
       }
       for (let pass = 0; pass < 2; pass++) {
@@ -256,12 +260,13 @@ export function createEffects(rng) {
         g.stroke();
       }
     }
-    const fl = g.createRadialGradient(c.x, c.y, 0, c.x, c.y, 100);
+    const fr = 100 * scale;
+    const fl = g.createRadialGradient(c.x, c.y, 0, c.x, c.y, fr);
     fl.addColorStop(0, `rgba(200,225,255,${(0.7 * (1 - seg(tau, 0, 0.14))).toFixed(3)})`);
     fl.addColorStop(1, 'rgba(200,225,255,0)');
     g.globalCompositeOperation = 'lighter';
     g.fillStyle = fl;
-    g.fillRect(c.x - 100, c.y - 100, 200, 200);
+    g.fillRect(c.x - fr, c.y - fr, fr * 2, fr * 2);
     g.globalCompositeOperation = 'source-over';
     g.restore();
   }

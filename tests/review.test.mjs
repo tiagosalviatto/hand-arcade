@@ -48,6 +48,7 @@ test('slice: swapping the order of two hands does not draw a phantom cut between
   try {
     const game = slice.createGame(fakeCtx());
     game.start();
+    if (game.skipTutorial) game.skipTutorial();
     game.spawn('floppy', 640, 360, 0, 0); // screen centre, between the two hands
     const A = { id: 1, x: 0.2, y: 0.5 };
     const B = { id: 2, x: 0.8, y: 0.5 };
@@ -71,6 +72,7 @@ test('end screen ignores a pinch during the first moments after the game ends', 
   const ctx = fakeCtx({ kit, rng: () => 0 }); // cpu always plays 'fist'
   const game = rps.createGame(ctx);
   game.start();
+  if (game.skipTutorial) game.skipTutorial();
   const palm = makeHand({ present: true, pose: 'palm', poseHeld: 1 });
   for (let i = 0; i < 60 * 30 && game.state.phase !== 'over'; i++) game.update(1 / 60, palm);
   assert.equal(game.state.phase, 'over');

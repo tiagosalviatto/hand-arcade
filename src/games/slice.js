@@ -1,45 +1,69 @@
-// Corte de Custos (slice): endless swipe-to-cut arcade game. See SPEC.md section 3 and CONTRACTS.md
-// sections 11-12. Office hardware is thrown up; cut it with the FINGERTIP (index finger, or index +
-// middle together, rest of the hand closed). Cutting a manager's memo or letting hardware fall earns an
-// "advertencia"; three end the game.
+// Corte de Custos (slice): endless swipe-to-cut arcade game. See SPEC.md sections 3, 5.1 and 5.2 and
+// CONTRACTS.md sections 11-12. Office hardware is thrown up from the bottom or dropped from the top of the
+// screen; cut it with the FINGERTIP (index finger, or index + middle together, rest of the hand closed).
+// Cutting a manager's memo, or letting hardware fall out of the bottom of the screen, earns an
+// "advertencia"; three end the game. The first start() of a game instance opens a three-step tutorial.
 //
 // Layout: this file holds rules and state; slice/scene.js (cached office), slice/effects.js (debris and
-// friends), slice/blade.js (trail and fingertip marker) and slice/hud.js (HUD, stamp, hints) draw.
-// Visual reference: proposta/mock/slice.js.
+// friends), slice/blade.js (trail and fingertip marker), slice/hud.js (HUD, stamp, tutorial panel, hints)
+// and slice/text.js (Portuguese strings) draw. Visual reference: proposta/mock/slice.js.
+//
+// Physics (SPEC.md 5.2): every launch is derived in closed form from the WANTED apex height (bottom items)
+// or crossing time (top items) and gravity, so the air-time guarantees hold by construction. The "pace"
+// factor scales item motion (position integration) only; the spawn timer and the input run in real time.
 
 import { createScene } from './slice/scene.js';
-import { createEffects, KIND_COLORS } from './slice/effects.js';
+import { createEffects, KIND_COLORS, REF_SIZE } from './slice/effects.js';
 import { createBlade } from './slice/blade.js';
 import { createHud } from './slice/hud.js';
-import { TAU, clamp, seg, approach, createCosmeticRng } from './slice/util.js';
+import { TEXT } from './slice/text.js';
+import { TAU, clamp, lerp, seg, approach, createCosmeticRng } from './slice/util.js';
 
 export const meta = { id: 'slice', title: 'Corte de Custos', icon: 'icon_slice' };
 
+export { TEXT };
+
 export const TUNING = {
   // item size and hit area (pixels)
-  drawSize: 110,
-  hitRadius: 64,           // deliberately generous
+  drawSize: 150,           // (was 110)
+  hitRadius: 84,           // deliberately generous (was 64)
   // slicing (the blade is hand.point: the fingertip of a pointing hand)
   sliceSpeed: 1.2,         // normalized units / second of the blade; slower never cuts
   maxSegment: 560,         // px; a longer one-frame jump is a tracking glitch and never cuts
   comboWindow: 0.3,        // seconds
   comboMinCount: 3,        // cuts inside the window that trigger the bonus (bonus = count)
-  // physics
-  gravity: 1000,           // px / s^2
-  spawnMargin: 60,         // items spawn this far below the bottom edge
-  spawnXMin: 0.15,         // spawn x range as screen fractions (middle 70%)
-  spawnXMax: 0.85,
-  apexMin: 0.25,           // apex height as a fraction of screen height (measured from the bottom)
-  apexMax: 0.60,
-  driftMax: 140,           // max sideways speed at launch, px / s
-  rotSpeedMax: 1.6,        // max rotation speed, rad / s
-  halfSpeed: 150,          // speed of cut halves along the cut normal, px / s
+  // physics, in WORLD units (the pace factor below slows the whole world down at the start)
+  gravity: 480,            // px / s^2 for bottom items and for cut halves
+  spawnMargin: 110,        // items spawn this far outside the screen edge (a rotated 150 px sprite is ~106 px from its centre at most)
+  spawnXMin: 0.10,         // spawn x range as screen fractions (middle 80%)
+  spawnXMax: 0.90,
+  bottomChance: 0.6,       // 60% of the items come from the bottom, 40% from the top
+  maxSameSide: 3,          // never more than this many in a row from the same side
+  apexMin: 0.12,           // bottom items: apex height as a fraction of the screen height measured from the TOP
+  apexMax: 0.40,
+  topSpeedMin: 60,         // top items: small initial downward speed, px / s
+  topSpeedMax: 120,
+  topCrossMin: 2.55,       // top items: wanted world time to cross the screen (centre from y = 0 to y = H), seconds;
+  topCrossMax: 3.05,       //   their own gravity is derived from it (closed form), so the speed is gentle and steady
+  driftMax: 110,           // max sideways speed at launch, px / s (also limited so the item never leaves the sides)
+  driftEdge: 60,           // while in play an item centre stays at least this far inside the left/right edges
+  hudSafeX0: 350,          // items that would sit behind the score panel / strike cards (top items, high apex items)
+  hudSafeX1: 880,          //   spawn inside this band, and drift inside [hudDriftX0, hudDriftX1]
+  hudClearY: 190,          // a bottom item whose apex is higher than this (px from the top) uses the HUD-safe band
+  hudDriftX0: 300,
+  hudDriftX1: 980,
+  rotSpeedMax: 1.6,        // max rotation speed, rad / s (world units)
+  halfSpeed: 190,          // speed of cut halves along the cut normal, px / s
   halfSpin: 2.5,           // extra spin of cut halves, rad / s
+  // pace: world speed factor for item motion, slower at the beginning (SPEC.md 5.2)
+  paceStart: 0.75,         // at t = 0
+  paceEnd: 1.0,            // from t = paceRampSeconds on
+  paceRampSeconds: 60,
   // spawning and difficulty ramp
   autoSpawn: true,         // read at update time; tests switch it off
-  firstSpawnDelay: 0.8,    // seconds before the first spawn
-  spawnIntervalStart: 1.2, // seconds between spawns at t = 0
-  spawnIntervalEnd: 0.45,  // seconds between spawns at t = rampSeconds
+  firstSpawnDelay: 1.2,    // seconds before the first spawn (always one item, from the bottom)
+  spawnIntervalStart: 1.7, // seconds between spawns at t = 0 (real time)
+  spawnIntervalEnd: 0.6,   // seconds between spawns at t = rampSeconds
   memoChanceStart: 0.12,
   memoChanceEnd: 0.25,
   rampSeconds: 90,
@@ -49,6 +73,13 @@ export const TUNING = {
   maxStrikes: 3,
   missCountsAsStrike: true,
   endGuard: 0.9,           // s after game over before the end-screen buttons accept a pinch
+  // tutorial (SPEC.md 5.1)
+  tutorialHold: 0.6,       // step 0: seconds the blade must stay armed
+  tutorialMemoSeconds: 3,  // step 2: how long the memo floats by
+  tutorialOutro: 1.3,      // seconds of the closing message before the game starts
+  tutorialNotice: 0.8,     // seconds of the "Muito bem!" message between steps
+  practiceBob: 12,         // px, gentle bob of the floating practice items
+  practiceBobSpeed: 2.2,   // rad / s
   // caps
   maxItems: 40,
   maxHalves: 80,
@@ -56,8 +87,6 @@ export const TUNING = {
   // presentation
   trailLife: 0.22,         // seconds a blade trail point stays visible
   floatTextLife: 0.8,
-  hintSeconds: 6,          // the "how to cut" hint stays this long (it also fades after the first cut)
-  hintFade: 0.5,
   overDelay: 0.8,          // s of slow-motion fall after the last strike before the end screen shows
   overSlow: 0.3,           // time scale of items and halves while the game is over
   managerSpeed: 1.5,       // manager peeking animation speed, strikes per second
@@ -72,7 +101,13 @@ export const TUNING = {
 
 const HARDWARE = ['floppy', 'crt', 'mouse', 'pager', 'stapler', 'cdrom', 'keyboard', 'mug'];
 const MAX_HANDS = 2;
+const SCREEN_W = 1280;
+const SCREEN_H = 720;
 const DESK_TOP = 650;
+const EPS = 1e-9;
+
+// The tutorial's "Pular" button (pinch). Same place as in the spell duel.
+export const SKIP_BTN = { x: 1040, y: 616, w: 200, h: 64 };
 
 // Best score of this session (module level on purpose; no storage).
 let best = 0;
@@ -93,6 +128,34 @@ export function segmentHitsCircle(ax, ay, bx, by, cx, cy, r) {
   return px * px + py * py <= r * r;
 }
 
+// World speed factor at `time` seconds of play: paceStart -> paceEnd linearly over paceRampSeconds, then constant.
+export function paceAt(time) {
+  const T = TUNING;
+  const u = T.paceRampSeconds > 0 ? clamp(time / T.paceRampSeconds, 0, 1) : 1;
+  return T.paceStart + (T.paceEnd - T.paceStart) * u;
+}
+
+// Real seconds an item needs to live through `nominal` world seconds when it starts at play time `time`
+// (the integral of paceAt is solved in closed form: linear ramp, then constant).
+export function realSeconds(time, nominal) {
+  const T = TUNING;
+  let t = Math.max(0, time);
+  let rest = Math.max(0, nominal);
+  let tau = 0;
+  const R = T.paceRampSeconds;
+  const k = R > 0 ? (T.paceEnd - T.paceStart) / R : 0;
+  if (t < R && k !== 0) {
+    const p0 = paceAt(t);
+    const span = R - t;
+    const avail = p0 * span + 0.5 * k * span * span;
+    if (rest <= avail) return (-p0 + Math.sqrt(Math.max(0, p0 * p0 + 2 * k * rest))) / k;
+    tau += span;
+    rest -= avail;
+    t = R;
+  }
+  return tau + rest / paceAt(t);
+}
+
 // Difficulty at `t` seconds of play time.
 export function difficultyAt(t) {
   const T = TUNING;
@@ -102,6 +165,86 @@ export function difficultyAt(t) {
     memoChance: T.memoChanceStart + (T.memoChanceEnd - T.memoChanceStart) * u,
     maxGroup: t >= T.group3At ? 3 : t >= T.group2At ? 2 : 1,
   };
+}
+
+// Seconds between spawns at `t` seconds of play time (real time; the pace does not touch it).
+export function spawnIntervalAt(t) {
+  return difficultyAt(t).spawnInterval;
+}
+
+// Which side the next item comes from. r in [0, 1) is one rng() draw; `lastSide` / `run` describe the items
+// spawned so far (run = how many in a row came from lastSide). Never more than maxSameSide in a row.
+export function pickSide(r, lastSide, run) {
+  const T = TUNING;
+  let side = r < T.bottomChance ? 'bottom' : 'top';
+  if (side === lastSide && run >= T.maxSameSide) side = side === 'bottom' ? 'top' : 'bottom';
+  return side;
+}
+
+// Gravity of a top item so that its centre needs `cross` world seconds to travel from y = 0 to y = H,
+// starting at y = -spawnMargin with the downward speed v0 (closed form of d = v_e * t + g * t^2 / 2 with
+// v_e^2 = v0^2 + 2 g margin). The smaller root keeps the speed at the top edge positive.
+export function topGravity(v0, cross, margin = TUNING.spawnMargin) {
+  const a = (cross * cross) / 4;
+  const b = -(SCREEN_H + 2 * margin);
+  const c = (SCREEN_H / cross) * (SCREEN_H / cross) - v0 * v0;
+  const disc = b * b - 4 * a * c;
+  if (!(disc >= 0)) return 0;
+  return (-b - Math.sqrt(disc)) / (2 * a);
+}
+
+// The launch of one item from `side`, derived from the wanted apex (bottom) or crossing time (top).
+// rng draws, in order: bottom = apex, x, drift, spin; top = x, speed, crossing time, drift, spin.
+// `time` (play time) only feeds the real-seconds estimates. Returns world-unit velocities:
+//   { side, x, y, vx, vy, g, vr, apexY, air, exitAfter, realAir }
+//   air       = world seconds the item centre is on screen (0 <= y <= H)
+//   exitAfter = world seconds from the spawn until it leaves through the bottom
+//   realAir   = air converted to real seconds with the pace at `time` (what the player experiences)
+export function launchFor(side, rng, time = 0) {
+  const T = TUNING;
+  const M = T.spawnMargin;
+  const H = SCREEN_H;
+  const W = SCREEN_W;
+  const G = Math.max(1, T.gravity);
+  let x;
+  let y;
+  let vy;
+  let g;
+  let apexY = null;
+  let air;
+  let exitAfter;
+  let win0 = T.driftEdge;
+  let win1 = W - T.driftEdge;
+  if (side === 'top') {
+    x = lerp(T.hudSafeX0, T.hudSafeX1, rng());
+    const v0 = lerp(T.topSpeedMin, T.topSpeedMax, rng());
+    air = lerp(T.topCrossMin, T.topCrossMax, rng());
+    g = topGravity(v0, air, M);
+    y = -M;
+    vy = v0;
+    exitAfter = g > 0 ? (-v0 + Math.sqrt(v0 * v0 + 2 * g * (H + 2 * M))) / g : (H + 2 * M) / Math.max(1, v0);
+    win0 = T.hudDriftX0;
+    win1 = T.hudDriftX1;
+  } else {
+    side = 'bottom';
+    apexY = lerp(T.apexMin, T.apexMax, rng()) * H;
+    const high = apexY < T.hudClearY;
+    const u = rng();
+    x = high ? lerp(T.hudSafeX0, T.hudSafeX1, u) : W * lerp(T.spawnXMin, T.spawnXMax, u);
+    if (high) { win0 = T.hudDriftX0; win1 = T.hudDriftX1; }
+    g = G;
+    y = H + M;
+    const rise = y - apexY;
+    vy = -Math.sqrt(2 * g * rise);
+    exitAfter = 2 * Math.sqrt((2 * rise) / g);
+    air = 2 * Math.sqrt((2 * (H - apexY)) / g);
+  }
+  // sideways drift: bounded so the centre stays inside [win0, win1] until the item has left the screen
+  const lo = Math.max(-T.driftMax, (win0 - x) / exitAfter);
+  const hi = Math.min(T.driftMax, (win1 - x) / exitAfter);
+  const vx = lo + (hi - lo) * rng();
+  const vr = (rng() * 2 - 1) * T.rotSpeedMax;
+  return { side, x, y, vx, vy, g, vr, apexY, air, exitAfter, realAir: realSeconds(time, air) };
 }
 
 const NOOP_FX = {
@@ -115,21 +258,38 @@ export function createGame(ctx) {
 
   const rngFx = createCosmeticRng(0x51ce);   // cosmetic randomness only; ctx.rng() is for spawning
   const scene = createScene();
-  const effects = createEffects(rngFx);
+  const effects = createEffects(rngFx, TUNING.drawSize / REF_SIZE);
   const blade = createBlade({ maxPoints: TUNING.maxTrailPoints, trailLife: TUNING.trailLife });
   const hud = createHud({ kit, art: ctx.art, ghost: ctx.ghost });
 
-  let phase = 'play';
+  let phase = 'play';     // 'tutorial' | 'play' | 'over'
+  let started = false;    // the first start() opens the tutorial; every later one goes straight to play
   let score = 0;
   let strikes = 0;
-  let time = 0;           // play time (drives difficulty)
-  let animT = 0;          // animation time (runs also while over)
+  let time = 0;           // play time (drives difficulty and pace)
+  let animT = 0;          // animation time (runs also while over and in the tutorial)
   let spawnTimer = 0;
+  let spawnedAny = false;
+  let lastSide = null;
+  let sideRun = 0;
   let lastHand = null;
   let overTime = 0;
+  let nextId = 1;
   let items = [];
   let halves = [];
   const recentCuts = [];
+
+  // tutorial state
+  let tutorialStep = -1;
+  let tutT = 0;           // seconds in the current step
+  let tutHold = 0;        // step 0: how long the blade has been armed
+  let tutPending = null;  // 'practice' | 'memo': a tutorial item was cut this frame
+  let tutNotice = '';
+  let tutNoticeColor = '#7dffa0';
+  let tutNoticeAge = 99;
+  let tutNoticeLeft = 0;
+  let tutOutro = -1;      // > 0 while the closing message runs
+  let armedFrame = false; // some hand has an armed blade this frame
 
   // presentation state (all ages in seconds, advanced from dt)
   const strikeAge = [99, 99, 99];
@@ -143,8 +303,6 @@ export function createGame(ctx) {
   let managerM = 0;
   let parX = 0;
   let parTarget = 0;
-  let hintT = 0;
-  let hintEnd = Infinity;
   let unarmedCount = 0;
   let unarmedTimer = 0;
   let unarmedCool = 0;
@@ -171,13 +329,17 @@ export function createGame(ctx) {
     time = 0;
     animT = 0;
     spawnTimer = TUNING.firstSpawnDelay;
+    spawnedAny = false;
+    lastSide = null;
+    sideRun = 0;
     items = [];
     halves = [];
     recentCuts.length = 0;
+    tutorialStep = -1; tutT = 0; tutHold = 0; tutPending = null; tutNotice = ''; tutNoticeAge = 99; tutNoticeLeft = 0; tutOutro = -1;
+    armedFrame = false;
     for (let i = 0; i < 3; i++) strikeAge[i] = 99;
     scoreAge = 99; comboN = 0; comboAge = 99; bannerN = 0; bannerAge = 99; stampN = 0; stampAge = 99;
     managerM = 0; parX = 0; parTarget = 0;
-    hintT = 0; hintEnd = Infinity;
     unarmedCount = 0; unarmedTimer = 0; unarmedCool = 0; unarmedAge = 99;
     lastCutX = W / 2; lastCutY = H / 2;
     for (let k = 0; k < MAX_HANDS; k++) {
@@ -188,30 +350,41 @@ export function createGame(ctx) {
     blade.reset();
   }
 
-  function spawnItem(kind, x, y, vx, vy) {
+  function setLayerMode(mode) {
+    const layer = ctx.ghost && ctx.ghost.layer;
+    if (layer && typeof layer.setMode === 'function') layer.setMode(mode);
+  }
+
+  // One item. `launch` = { x, y, vx, vy, g?, vr, from }. No randomness in here.
+  function addItem(kind, launch) {
     if (items.length >= TUNING.maxItems) return null;
+    const half = TUNING.drawSize / 2;
     const it = {
-      kind, x, y, vx, vy,
+      id: nextId++,
+      kind,
+      x: launch.x, y: launch.y, vx: launch.vx, vy: launch.vy,
+      g: launch.g,              // undefined: the global gravity at integration time
       rot: 0,
-      vr: (ctx.rng() * 2 - 1) * TUNING.rotSpeedMax,
+      vr: launch.vr,
       memo: kind === 'memo',
       dead: false,
+      from: launch.from,
+      seen: launch.y > -half && launch.y < H + half,   // has been on screen at some point
+      float: null,              // tutorial items: scripted motion, no gravity
+      tut: null,
     };
     items.push(it);
     return it;
   }
 
-  // Random launch from below the bottom edge.
-  function launchRandom(memoChance) {
-    const T = TUNING;
+  // Random launch: kind, side (3-in-a-row cap; the first item of a run is always alone and from the bottom).
+  function launchRandom(memoChance, first) {
     const kind = ctx.rng() < memoChance ? 'memo' : HARDWARE[Math.floor(ctx.rng() * HARDWARE.length) % HARDWARE.length];
-    const x = W * (T.spawnXMin + (T.spawnXMax - T.spawnXMin) * ctx.rng());
-    const y = H + T.spawnMargin;
-    const apexFrac = T.apexMin + (T.apexMax - T.apexMin) * ctx.rng();
-    const rise = y - (H - apexFrac * H);
-    const vy = -Math.sqrt(2 * T.gravity * rise);
-    const vx = (ctx.rng() * 2 - 1) * T.driftMax;
-    spawnItem(kind, x, y, vx, vy);
+    const side = first ? 'bottom' : pickSide(ctx.rng(), lastSide, sideRun);
+    sideRun = side === lastSide ? sideRun + 1 : 1;
+    lastSide = side;
+    const L = launchFor(side, ctx.rng, time);
+    addItem(kind, { x: L.x, y: L.y, vx: L.vx, vy: L.vy, g: L.g, vr: L.vr, from: L.side });
   }
 
   function addStrike(x, y) {
@@ -262,6 +435,8 @@ export function createGame(ctx) {
   // (sx, sy) = where the blade crossed the item, th = direction of the swipe.
   function cutItem(it, sx, sy, th) {
     const T = TUNING;
+    const tut = phase === 'tutorial';
+    const lift = T.drawSize * 0.37;
     it.dead = true;
     lastCutX = it.x;
     lastCutY = it.y;
@@ -270,6 +445,15 @@ export function createGame(ctx) {
     effects.spawnShards(it.kind, it.x, it.y, it.vx, it.vy);
     if (it.memo) {
       ctx.sfx.play('memo');
+      if (tut) {
+        // the tutorial memo: paper flies, a message says what it was, nothing is lost
+        fx.burst(it.x, it.y, {
+          count: 18, colors, shape: 'paper', speed: [140, 420], size: [8, 14], life: [0.8, 1.3], gravity: 420, drag: 1.2,
+        });
+        fx.floatText(it.x, it.y - lift, TEXT.memoCut, { color: '#ffe14a', size: 34, life: 1.2, rise: 50 });
+        tutPending = 'memo';
+        return;
+      }
       ctx.sfx.play('strike');
       fx.flash('#ff2020', 0.45, 0.25);
       fx.shake(0.55);
@@ -280,12 +464,13 @@ export function createGame(ctx) {
       effects.memoVignette();
       stampN = Math.min(3, strikes + 1);
       stampAge = 0;
-      addStrike(it.x, it.y - 40);
+      addStrike(it.x, it.y - lift * 1.1);
       return;
     }
-    score += 1;
-    scoreAge = 0;
-    hintEnd = Math.min(hintEnd, hintT);   // they got it: the hint can go
+    if (!tut) {
+      score += 1;
+      scoreAge = 0;
+    }
     ctx.sfx.play('slice');
     addHalves(it, th);
     const n1 = th + Math.PI / 2;
@@ -293,11 +478,15 @@ export function createGame(ctx) {
     fx.burst(it.x, it.y, { count: 7, colors, shape: 'square', spin: 9, speed: [140, 420], size: [4, 9], life: [0.45, 0.9], angle: n1, spread: 1.5 });
     fx.burst(it.x, it.y, { count: 7, colors, shape: 'square', spin: 9, speed: [140, 420], size: [4, 9], life: [0.45, 0.9], angle: n1 + Math.PI, spread: 1.5 });
     fx.burst(sx, sy, { count: 6, colors: ['#ffffff', '#9ae8ff'], shape: 'spark', speed: [260, 560], size: [3, 6], life: [0.15, 0.3], angle: th, spread: 0.7, gravity: 200 });
-    fx.floatText(it.x, it.y - 40, '+1', { color: '#ffffff', size: 30, life: T.floatTextLife, rise: 60 });
+    if (!tut) fx.floatText(it.x, it.y - lift, '+1', { color: '#ffffff', size: 30, life: T.floatTextLife, rise: 60 });
     const stop = T.hitStop[it.kind] || 0;
     if (stop > 0) fx.hitStop(stop);
     if (it.kind === 'crt') effects.crtSpark(it.x, it.y);
     if (it.kind === 'mug') effects.stain(Math.max(60, Math.min(W - 60, it.x + it.vx * 0.4 + 20)));
+    if (tut) {
+      if (it.tut === 'practice') tutPending = 'practice';
+      return;
+    }
     recentCuts.push(time);
     const live = liveCombo();
     if (live >= 2) { comboN = live; comboAge = 0; }
@@ -352,6 +541,7 @@ export function createGame(ctx) {
       const cx = bp.x * W;
       const cy = bp.y * H;
       const armed = !!bp.active;
+      if (armed) armedFrame = true;
       blade.setMarker(k, true, armed, cx, cy, bp.speed);
       if (!parSet) { parTarget = clamp((bp.x - 0.5) * 2, -1, 1); parSet = true; }
 
@@ -432,25 +622,38 @@ export function createGame(ctx) {
     let guard = 0;
     while (spawnTimer <= 0 && guard++ < 4) {
       const d = difficultyAt(time);
-      const count = 1 + Math.floor(ctx.rng() * d.maxGroup);
-      for (let i = 0; i < count; i++) launchRandom(d.memoChance);
+      if (!spawnedAny) {
+        // the first item of a run: one item, from the bottom
+        spawnedAny = true;
+        launchRandom(d.memoChance, true);
+      } else {
+        const count = 1 + Math.floor(ctx.rng() * d.maxGroup);
+        for (let i = 0; i < count; i++) launchRandom(d.memoChance, false);
+      }
       spawnTimer += d.spawnInterval;
     }
   }
 
   function physicsTick(dt) {
     const T = TUNING;
-    const gy = T.gravity;
     const floorY = H + T.spawnMargin;
+    const half = T.drawSize / 2;
+    // the world pace scales the motion of the items (not the spawn timer, not the input)
+    const dw = dt * paceAt(time);
     let w = 0;
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
-      it.vy += gy * dt;
-      it.x += it.vx * dt;
-      it.y += it.vy * dt;
-      it.rot += it.vr * dt;
+      const g = it.g !== undefined ? it.g : T.gravity;
+      // exact for a constant gravity inside the step
+      it.x += it.vx * dw;
+      it.y += it.vy * dw + 0.5 * g * dw * dw;
+      it.vy += g * dw;
+      it.rot += it.vr * dw;
+      if (!it.seen && it.y > -half && it.y < H + half) it.seen = true;
       if (it.vy > 0 && it.y > floorY) {
-        if (!it.memo && T.missCountsAsStrike && phase === 'play') {
+        // leaving through the bottom. Only an item that has been on screen can "leave" (a top item above the
+        // top edge has not); everything else just disappears.
+        if (it.seen && !it.memo && T.missCountsAsStrike && phase === 'play') {
           // a dull thud: red flash, dust on the desk, strike marker slams in
           ctx.sfx.play('miss');
           const mx = Math.max(120, Math.min(W - 120, it.x));
@@ -468,8 +671,12 @@ export function createGame(ctx) {
       items[w++] = it;
     }
     items.length = w;
+    tickHalves(dt);
+  }
 
-    w = 0;
+  function tickHalves(dt) {
+    const gy = TUNING.gravity;
+    let w = 0;
     for (let i = 0; i < halves.length; i++) {
       const hf = halves[i];
       hf.vy += gy * dt;
@@ -490,14 +697,12 @@ export function createGame(ctx) {
     bannerAge += dt;
     stampAge += dt;
     unarmedAge += dt;
-    hintT += dt;
     for (let i = 0; i < 3; i++) strikeAge[i] += dt;
     if (unarmedCool > 0) unarmedCool -= dt;
     if (unarmedTimer > 0) {
       unarmedTimer -= dt;
       if (unarmedTimer <= 0) unarmedCount = 0;
     }
-    if (hintT >= T.hintSeconds) hintEnd = Math.min(hintEnd, T.hintSeconds);
     if (managerM < strikes) managerM = Math.min(strikes, managerM + T.managerSpeed * dt);
     parX = approach(parX, parTarget, 6, dt);
     blade.update(dt);
@@ -505,11 +710,132 @@ export function createGame(ctx) {
     if (comboN > 0 && comboAge > 1) comboN = 0;
   }
 
+  // ------------------------------------------------------------------ tutorial (SPEC.md 5.1)
+
+  function setNotice(text, color) {
+    tutNotice = text;
+    tutNoticeColor = color || '#7dffa0';
+    tutNoticeAge = 0;
+    tutNoticeLeft = TUNING.tutorialNotice;
+  }
+
+  // A practice item: floats (no gravity), bobbing gently.
+  function addPracticeItem(kind, x, y, tag, x1) {
+    const it = addItem(kind, { x, y, vx: 0, vy: 0, vr: 0, from: 'bottom' });
+    if (!it) return null;
+    it.seen = true;
+    it.tut = tag;
+    it.float = { x0: x, x1: x1 === undefined ? x : x1, y0: y };
+    return it;
+  }
+
+  function enterStep(step) {
+    tutorialStep = step;
+    tutT = 0;
+    tutHold = 0;
+    if (step === 1) addPracticeItem('floppy', W / 2, H / 2, 'practice');
+    else if (step === 2) addPracticeItem('memo', W * 0.3, H / 2 - 20, 'memo', W * 0.7);
+  }
+
+  function startOutro(text, color) {
+    tutOutro = TUNING.tutorialOutro;
+    setNotice(text, color);
+    tutNoticeLeft = TUNING.tutorialOutro;   // stays up until the game starts
+  }
+
+  // Scripted motion of the floating practice items (no gravity). Hook-spawned items stay where they are.
+  function floatItems() {
+    const T = TUNING;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const f = it.float;
+      if (!f) continue;
+      const u = clamp(tutT / T.tutorialMemoSeconds);
+      it.x = f.x1 === f.x0 ? f.x0 : lerp(f.x0, f.x1, u);
+      it.y = f.y0 + T.practiceBob * Math.sin(tutT * T.practiceBobSpeed);
+      it.rot = 0.22 * Math.sin(tutT * 1.3 + (it.memo ? 1 : 0));
+    }
+  }
+
+  function updateTutorial(dt, hand) {
+    const T = TUNING;
+    if (hand && hand.pinchStart && kit.hit(hand, SKIP_BTN.x, SKIP_BTN.y, SKIP_BTN.w, SKIP_BTN.h)) {
+      ctx.sfx.play('click');
+      game.skipTutorial();
+      return;
+    }
+    const hands = hand && hand.hands ? hand.hands : [];
+    tutT += dt;
+    tutNoticeAge += dt;
+    if (tutNoticeLeft > 0) {
+      tutNoticeLeft -= dt;
+      if (tutNoticeLeft <= 0) tutNotice = '';
+    }
+    armedFrame = false;
+    tutPending = null;
+    floatItems();
+    processCuts(hands);
+    advanceVisuals(dt);
+    tickHalves(dt);
+
+    if (tutOutro > 0) {
+      tutOutro -= dt;
+      if (tutOutro <= EPS) beginPlay(true);
+      return;
+    }
+    if (tutorialStep === 0) {
+      if (armedFrame) tutHold += dt;
+      else tutHold = 0;
+      if (tutHold >= T.tutorialHold - EPS) {
+        ctx.sfx.play('pop');
+        setNotice(TEXT.stepDone);
+        enterStep(1);
+      }
+    } else if (tutorialStep === 1) {
+      if (tutPending === 'practice') {
+        ctx.sfx.play('pop');
+        setNotice(TEXT.stepDone);
+        enterStep(2);
+      }
+    } else if (tutorialStep === 2) {
+      if (tutPending === 'memo') {
+        startOutro(TEXT.memoCutNote, '#ffe14a');
+      } else if (tutT >= T.tutorialMemoSeconds - EPS) {
+        // the memo floated by and was left alone
+        for (let i = 0; i < items.length; i++) if (items[i].tut === 'memo') items[i].dead = true;
+        items = items.filter((it) => !it.dead);
+        ctx.sfx.play('pop');
+        startOutro(TEXT.memoPassed, '#7dffa0');
+      }
+    }
+  }
+
+  // Clean slate and the real game. `fromTutorial`: the tutorial just ended (by itself or skipped).
+  function beginPlay(fromTutorial) {
+    resetAll();
+    setLayerMode('auto');
+    if (fromTutorial) ctx.sfx.play('go');
+  }
+
   const game = {
     start() {
       resetAll();
-      const layer = ctx.ghost && ctx.ghost.layer;
-      if (layer && typeof layer.show === 'function') layer.show(TUNING.hintSeconds); // show the player's own outline while the hint is up
+      if (!started) {
+        started = true;
+        phase = 'tutorial';
+        enterStep(0);
+        setLayerMode('always');   // the player's own outline is shown while learning the sign
+      } else {
+        setLayerMode('auto');
+        const layer = ctx.ghost && ctx.ghost.layer;
+        if (layer && typeof layer.show === 'function') layer.show(1.5);
+      }
+    },
+
+    // Jump straight to the game. Also consumes the tutorial if called before the first start().
+    skipTutorial() {
+      started = true;
+      if (phase === 'tutorial') beginPlay(false);
     },
 
     update(dt, hand) {
@@ -517,6 +843,10 @@ export function createGame(ctx) {
       if (!(dt > 0) || !Number.isFinite(dt)) return;
       lastHand = hand || null;
       animT += dt;
+      if (phase === 'tutorial') {
+        updateTutorial(dt, hand);
+        return;
+      }
       if (phase === 'over') {
         overTime += dt;
         parTarget = 0;
@@ -539,12 +869,21 @@ export function createGame(ctx) {
     },
 
     // Test hook (not part of the shell contract): insert one live item, bypassing the spawner.
-    spawn(kind, x, y, vx, vy) {
-      return spawnItem(kind, x, y, vx || 0, vy || 0);
+    // `from` defaults to the half of the screen the item starts in.
+    spawn(kind, x, y, vx, vy, from) {
+      return addItem(kind, {
+        x, y, vx: vx || 0, vy: vy || 0, g: undefined,
+        vr: (rngFx() * 2 - 1) * TUNING.rotSpeedMax,
+        from: from || (y < H / 2 ? 'top' : 'bottom'),
+      });
     },
 
     draw(g) {
       scene.drawBack(g, parX, animT, managerM);
+      if (phase === 'tutorial') {
+        g.fillStyle = 'rgba(10,14,28,0.32)';
+        g.fillRect(-20, -20, W + 40, H + 40);
+      }
       drawWorld(g);
       effects.drawAction(g);
       scene.drawDesk(g, parX);
@@ -556,13 +895,18 @@ export function createGame(ctx) {
         g.fillRect(-20, -20, W + 40, H + 40);
       }
       if (phase === 'play') effects.drawSpeedLines(g, seg(time / TUNING.rampSeconds, 0.55, 1) * 0.8, animT);
-      else {
+      else if (phase === 'over') {
         g.fillStyle = `rgba(20,0,0,${(0.35 * seg(overTime, 0, 0.6)).toFixed(3)})`;
         g.fillRect(-20, -20, W + 40, H + 40);
       }
 
-      if (phase === 'play') blade.draw(g, animT);
+      if (phase !== 'over') blade.draw(g, animT);
       effects.drawVignette(g);
+
+      if (phase === 'tutorial') {
+        drawTutorial(g);
+        return;
+      }
       hud.drawComboCounter(g, comboN, comboAge, animT);
       hud.drawComboBanner(g, bannerN, bannerAge);
       hud.drawStamp(g, stampAge, stampN);
@@ -573,18 +917,21 @@ export function createGame(ctx) {
 
       if (phase === 'over' && overTime >= TUNING.overDelay) {
         kit.endScreen(g, ctx, lastHand || { present: false }, {
-          title: 'Você foi demitido!',
+          title: TEXT.over.title,
           lines: [`Pontos: ${score}`, `Recorde da sessão: ${best}`],
         });
       }
     },
 
-    stop() {},
+    stop() {
+      setLayerMode('auto');
+    },
 
     get state() {
       return {
         phase, score, strikes, best, time,
-        items: items.map((it) => ({ kind: it.kind, x: it.x, y: it.y, cut: false })),
+        tutorialStep: phase === 'tutorial' ? tutorialStep : -1,
+        items: items.map((it) => ({ id: it.id, kind: it.kind, x: it.x, y: it.y, cut: false, from: it.from })),
       };
     },
   };
@@ -594,6 +941,7 @@ export function createGame(ctx) {
   function drawWorld(g) {
     const T = TUNING;
     const size = T.drawSize;
+    const ext = size * 1.1;       // half extent of the clip box around a half item
     for (let i = 0; i < halves.length; i++) {
       const hf = halves[i];
       g.save();
@@ -601,12 +949,12 @@ export function createGame(ctx) {
       g.rotate(hf.rot + hf.cutRel);
       // clip to this side of the cut, in the cut-aligned frame (rigid with the half)
       g.beginPath();
-      g.rect(-120, hf.sign > 0 ? 0 : -120, 240, 120);
+      g.rect(-ext, hf.sign > 0 ? 0 : -ext, ext * 2, ext);
       g.clip();
       if (hf.age < 0.18) {
         // bright cut edge
         g.fillStyle = `rgba(255,255,255,${(0.9 * (1 - hf.age / 0.18)).toFixed(3)})`;
-        g.fillRect(-70, -2, 140, 4);
+        g.fillRect(-size * 0.64, -2, size * 1.28, 4);
       }
       g.rotate(-hf.cutRel);
       ctx.art.draw(g, hf.kind, 0, 0, size, {});
@@ -628,16 +976,24 @@ export function createGame(ctx) {
     }
   }
 
+  function drawTutorial(g) {
+    hud.drawTutorial(g, {
+      step: Math.max(0, tutorialStep),
+      progress: clamp(tutHold / TUNING.tutorialHold),
+      t: animT,
+      armed: armedFrame,
+      notice: tutNotice,
+      noticeColor: tutNoticeColor,
+      noticeAge: tutNoticeAge,
+    });
+    const hot = !!(lastHand && kit.hit(lastHand, SKIP_BTN.x, SKIP_BTN.y, SKIP_BTN.w, SKIP_BTN.h));
+    hud.drawSkipButton(g, SKIP_BTN, hot);
+  }
+
+  // Only the reminder for an unarmed swipe is left in play: the tutorial teaches the gesture.
   function drawHints(g) {
     if (phase !== 'play') return;
     const T = TUNING;
-    if (hintT < hintEnd + T.hintFade) {
-      const fadeIn = Math.min(1, hintT / 0.3);
-      const fadeOut = hintT < hintEnd ? 1 : 1 - (hintT - hintEnd) / T.hintFade;
-      const a = clamp(Math.min(fadeIn, fadeOut));
-      hud.drawGestureHint(g, a, hintT);
-      hud.drawItemHint(g, a);
-    }
     if (unarmedAge < T.unarmedHintSeconds) {
       const a = Math.min(1, unarmedAge / 0.2, (T.unarmedHintSeconds - unarmedAge) / 0.4);
       hud.drawUnarmedHint(g, clamp(a), unarmedAge);

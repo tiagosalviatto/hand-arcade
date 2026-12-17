@@ -70,6 +70,11 @@ export function createCameraSource(opts = {}) {
       release();
     },
 
+    // Read-only access for the camera preview panel: the hidden <video>, or null before start / after stop.
+    video() {
+      return video;
+    },
+
     read(tSec) {
       if (!recognizer || !video || video.readyState < 2) return null;
       if (video.currentTime === lastVideoTime) return null;

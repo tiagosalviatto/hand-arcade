@@ -6,13 +6,20 @@ import { fakeCtx, fakeG, fixedRng, run, runUntil, makeHand, emptyHand } from './
 
 TUNING.endGuard = 0; // the end-screen guard is covered by tests/review.test.mjs
 
+// A game past the tutorial (the first start() of a game instance teaches; tests of the rules skip it).
+function newGame(ctx) {
+  const game = createGame(ctx);
+  game.start();
+  game.skipTutorial();
+  return game;
+}
+
 // rng values that make the computer pick each move: floor(r * 3)
 const CPU = { fist: 0.0, palm: 0.4, victory: 0.8 };
 
 function setup(cpuMoves = ['fist']) {
   const ctx = fakeCtx({ kit, rng: fixedRng(cpuMoves.map((m) => CPU[m])) });
-  const game = createGame(ctx);
-  game.start();
+  const game = newGame(ctx);
   return { ctx, game };
 }
 
@@ -57,7 +64,7 @@ test('initial state and phase timings', () => {
   const { game } = setup();
   assert.deepEqual(game.state, {
     phase: 'intro', round: 1, playerScore: 0, cpuScore: 0,
-    playerMove: null, cpuMove: null, lastResult: null, winner: null,
+    playerMove: null, cpuMove: null, lastResult: null, winner: null, tutorialStep: -1,
   });
   run(game, 1.4, emptyHand());
   assert.equal(game.state.phase, 'intro');
@@ -118,8 +125,7 @@ test('unreadable pose goes to retry without touching score, round or rng', () =>
   let rngCalls = 0;
   const base = fixedRng([CPU.fist]);
   const ctx = fakeCtx({ kit, rng: () => { rngCalls += 1; return base(); } });
-  const game = createGame(ctx);
-  game.start();
+  const game = newGame(ctx);
   for (const bad of [emptyHand(), showing('thumb_up'), showing('fist', 0.05), showing('none')]) {
     reach(game, 'retry', bad);
     const s = game.state;
@@ -162,7 +168,7 @@ test('end screen "again" resets to round 1, 0-0', () => {
   game.update(1 / 60, pinchAt(kit.END_BUTTONS.again));
   assert.deepEqual(game.state, {
     phase: 'intro', round: 1, playerScore: 0, cpuScore: 0,
-    playerMove: null, cpuMove: null, lastResult: null, winner: null,
+    playerMove: null, cpuMove: null, lastResult: null, winner: null, tutorialStep: -1,
   });
 });
 
@@ -194,8 +200,7 @@ test('draw runs in every phase and state is serializable', () => {
   reach(game, 'reveal', hand); game.draw(g);
   reach(game, 'over', hand); game.draw(g);
   const ctx2 = fakeCtx({ kit });
-  const g2 = createGame(ctx2);
-  g2.start();
+  const g2 = newGame(ctx2);
   reach(g2, 'retry', emptyHand());
   g2.draw(fakeG());
   g2.draw(fakeG());
@@ -242,8 +247,7 @@ test('draw never throws in any phase, with and without landmarks, with fake and 
       const loser = { fist: CPU.victory, palm: CPU.fist, victory: CPU.palm }[hand.pose] ?? CPU.fist; // a computer move the hand beats
       const ctx = fakeCtx({ kit, rng: fixedRng([loser]) });
       if (ghost) ctx.ghost = ghost;
-      const game = createGame(ctx);
-      game.start();
+      const game = newGame(ctx);
       const g = fakeG();
       game.draw(g); // before any update
       game.update(0, hand);
@@ -263,8 +267,7 @@ test('draw survives a hand with broken landmarks and a missing ctx.fx / ctx.ghos
   const ctx = fakeCtx({ kit, rng: fixedRng([CPU.fist]) });
   delete ctx.fx;
   delete ctx.ghost;
-  const game = createGame(ctx);
-  game.start();
+  const game = newGame(ctx);
   const bad = makeHand({ present: true, pose: 'palm', poseHeld: 1, landmarks: [{ x: NaN, y: 0 }] });
   reach(game, 'over', bad);
   game.draw(fakeG());
@@ -322,8 +325,7 @@ test('start turns the shell outline off, stop restores auto (twice is fine)', ()
   const layer = fakeLayer();
   const ctx = fakeCtx({ kit });
   ctx.ghost = realGhost(layer);
-  const game = createGame(ctx);
-  game.start();
+  const game = newGame(ctx);
   assert.deepEqual(layer.modes, ['off']);
   game.start(); // restart keeps it off
   assert.equal(layer.modes.at(-1), 'off');
@@ -373,8 +375,7 @@ test('cosmetic randomness never touches ctx.rng', () => {
   const base = fixedRng([CPU.fist]);
   const ctx = fakeCtx({ kit, rng: () => { calls += 1; return base(); } });
   ctx.ghost = realGhost();
-  const game = createGame(ctx);
-  game.start();
+  const game = newGame(ctx);
   reach(game, 'over', withLandmarks('palm'));
   run(game, 3, withLandmarks('palm')); // plenty of confetti
   game.draw(fakeG());
@@ -385,8 +386,7 @@ test('the real fx engine accepts everything the game asks of it', () => {
   const fx = createFx({ rng: seededRngForFx() });
   const ctx = fakeCtx({ kit, rng: fixedRng([CPU.fist]), fx });
   ctx.ghost = realGhost();
-  const game = createGame(ctx);
-  game.start();
+  const game = newGame(ctx);
   const hand = withLandmarks('palm');
   const g = fakeG();
   for (let i = 0; i < 60 * 40 && game.state.phase !== 'over'; i++) {
@@ -411,8 +411,7 @@ test('the outline follows the real landmarks: same hand, same drawn points regar
   const drawn = [];
   const ctx = fakeCtx({ kit });
   ctx.ghost = { ...realGhost(), draw(g, pts) { drawn.push(pts.map((p) => ({ x: p.x, y: p.y }))); } };
-  const game = createGame(ctx);
-  game.start();
+  const game = newGame(ctx);
   const far = withLandmarks('fist');
   run(game, 0.5, far);
   game.draw(fakeG());
@@ -420,8 +419,7 @@ test('the outline follows the real landmarks: same hand, same drawn points regar
     ...far,
     landmarks: far.landmarks.map((p) => ({ x: 0.5 + (p.x - 0.5) * 1.8, y: 0.5 + (p.y - 0.5) * 1.8 })),
   };
-  const game2 = createGame(ctx);
-  game2.start();
+  const game2 = newGame(ctx);
   run(game2, 0.5, near);
   game2.draw(fakeG());
   const a = drawn[0];
@@ -430,4 +428,235 @@ test('the outline follows the real landmarks: same hand, same drawn points regar
   for (let i = 0; i < 21; i++) {
     assert.ok(Math.abs(a[i].x - b[i].x) < 1.5 && Math.abs(a[i].y - b[i].y) < 1.5, `point ${i}`);
   }
+});
+
+// ---------------------------------------------------------------- tutorial (SPEC.md section 5.1)
+
+import { SKIP_BTN } from '../src/games/rps/tutorial.js';
+
+function freshGame(opts = {}) {
+  let rngCalls = 0;
+  const base = fixedRng([CPU.fist]);
+  const ctx = fakeCtx({ kit, rng: () => { rngCalls += 1; return base(); }, ...opts });
+  const game = createGame(ctx);
+  game.start();
+  return { ctx, game, calls: () => rngCalls };
+}
+
+const step = (game) => game.state.tutorialStep;
+const pinchSkip = () => pinchAt(SKIP_BTN);
+const HOLD = TUNING.tutorialHold;
+
+test('the first start() opens the tutorial at step 0; later starts and "again" skip it', () => {
+  const { game } = freshGame();
+  assert.equal(game.state.phase, 'tutorial');
+  assert.equal(step(game), 0);
+  game.start(); // any later start() skips the tutorial
+  assert.equal(game.state.phase, 'intro');
+  assert.equal(step(game), -1);
+
+  const again = setup(['fist', 'fist']); // setup() skipped the tutorial already
+  reach(again.game, 'over', showing('palm'));
+  again.game.update(1 / 60, pinchAt(kit.END_BUTTONS.again));
+  assert.equal(again.game.state.phase, 'intro');
+  assert.equal(again.game.state.tutorialStep, -1);
+
+  // "Jogar de novo" after a tutorial that was played through: intro, not tutorial
+  const f = freshGame();
+  for (const pose of ['fist', 'palm', 'victory']) run(f.game, HOLD + 0.1, showing(pose));
+  assert.equal(step(f.game), 3);
+  run(f.game, TUNING.tutorialDemoTime + 0.1, emptyHand());
+  assert.equal(f.game.state.phase, 'intro');
+});
+
+test('each sign step advances only with its own pose held long enough', () => {
+  const { game } = freshGame();
+  const wanted = ['fist', 'palm', 'victory'];
+  for (let i = 0; i < 3; i++) {
+    assert.equal(step(game), i);
+    // wrong poses, however long, do nothing
+    for (const wrong of wanted.filter((p) => p !== wanted[i]).concat(['thumb_up', 'none'])) {
+      run(game, HOLD * 2, showing(wrong, 5));
+      assert.equal(step(game), i, `${wrong} must not pass step ${i}`);
+    }
+    run(game, 1, emptyHand());
+    // the right pose for too short a time does nothing, then resets after a real gap
+    run(game, HOLD - 0.2, showing(wanted[i]));
+    assert.equal(step(game), i);
+    run(game, 0.5, emptyHand()); // a long dropout resets the hold
+    run(game, HOLD - 0.2, showing(wanted[i]));
+    assert.equal(step(game), i, 'a long gap resets the hold');
+    run(game, 0.25, showing(wanted[i]));
+    assert.equal(step(game), i + 1);
+  }
+  assert.equal(game.state.phase, 'tutorial');
+  assert.equal(step(game), 3);
+});
+
+test('poseHeld on the incoming hand is not used: the game times the pose itself', () => {
+  const { game } = freshGame();
+  run(game, HOLD + 0.1, showing('fist', 0)); // poseHeld stays 0 on every frame
+  assert.equal(step(game), 1);
+});
+
+test('a short dropout (< 0.15 s) or one wrong frame does not reset the hold', () => {
+  const { game } = freshGame();
+  run(game, 0.3, showing('fist'));
+  run(game, 0.1, emptyHand());
+  run(game, 0.3, showing('fist'));
+  assert.equal(step(game), 1, '0.3 + 0.3 held with a 0.1 s dropout in between');
+  run(game, 0.3, showing('palm'));
+  run(game, 0.1, showing('victory')); // a flicker of another pose
+  run(game, 0.35, showing('palm'));
+  assert.equal(step(game), 2);
+});
+
+test('completing a step plays a sound and an effect', () => {
+  const { ctx, game } = freshGame();
+  assert.equal(ctx.log.sfx.length, 0);
+  const fxBefore = ctx.fx.log.length;
+  run(game, HOLD + 0.1, showing('fist'));
+  assert.deepEqual(ctx.log.sfx, ['pop']);
+  assert.ok(ctx.fx.log.length > fxBefore);
+  assert.ok(ctx.fx.log.slice(fxBefore).some((e) => e[0] === 'ring'));
+});
+
+test('skipTutorial() and a Pular pinch both go to a clean intro, from every step', () => {
+  for (let at = 0; at <= 3; at++) {
+    for (const how of ['method', 'pinch']) {
+      const { ctx, game } = freshGame();
+      for (let i = 0; i < Math.min(at, 3); i++) run(game, HOLD + 0.1, showing(['fist', 'palm', 'victory'][i]));
+      assert.equal(step(game), at);
+      if (how === 'method') game.skipTutorial();
+      else game.update(1 / 60, pinchSkip());
+      assert.deepEqual(game.state, {
+        phase: 'intro', round: 1, playerScore: 0, cpuScore: 0,
+        playerMove: null, cpuMove: null, lastResult: null, winner: null, tutorialStep: -1,
+      });
+      if (how === 'pinch') assert.ok(ctx.log.sfx.includes('click'));
+    }
+  }
+  // outside the tutorial skipTutorial() is harmless
+  const { game } = setup(['fist']);
+  reach(game, 'countdown', showing('palm'));
+  game.skipTutorial();
+  assert.equal(game.state.phase, 'countdown');
+});
+
+test('a pinch outside the Pular button, or a pinch without pinchStart, does not skip', () => {
+  const { game } = freshGame();
+  game.update(1 / 60, makeHand({ present: true, x: 0.2, y: 0.2, pinch: true, pinchStart: true }));
+  game.update(1 / 60, makeHand({ present: true, x: (SKIP_BTN.x + 10) / 1280, y: (SKIP_BTN.y + 10) / 720, pinch: true }));
+  assert.equal(game.state.phase, 'tutorial');
+});
+
+test('step 3 (the JO-KEN-PÔ demo) continues on its own after tutorialDemoTime, then the normal intro runs', () => {
+  const { game } = freshGame();
+  for (const pose of ['fist', 'palm', 'victory']) run(game, HOLD + 0.1, showing(pose));
+  assert.equal(step(game), 3);
+  run(game, TUNING.tutorialDemoTime - 0.2, emptyHand());
+  assert.equal(game.state.phase, 'tutorial');
+  assert.equal(step(game), 3);
+  run(game, 0.3, emptyHand());
+  assert.equal(game.state.phase, 'intro');
+  assert.equal(step(game), -1);
+  run(game, TUNING.introTime + 0.1, emptyHand());
+  assert.equal(game.state.phase, 'countdown');
+});
+
+test('the demo plays the countdown rhythm: three beats, the last one is "go"', () => {
+  const { ctx, game } = freshGame();
+  for (const pose of ['fist', 'palm', 'victory']) run(game, HOLD + 0.1, showing(pose));
+  run(game, TUNING.tutorialDemoTime + 0.1, emptyHand());
+  // JO… plays as the demo opens, then KEN… and PÔ!
+  assert.deepEqual(ctx.log.sfx.filter((n) => n !== 'pop'), ['countdown', 'countdown', 'go']);
+});
+
+test('the tutorial never consumes ctx.rng and never touches the score', () => {
+  const { game, calls } = freshGame();
+  for (const pose of ['fist', 'palm', 'victory']) run(game, HOLD + 0.1, showing(pose));
+  run(game, TUNING.tutorialDemoTime + 0.1, showing('palm'));
+  assert.equal(game.state.phase, 'intro');
+  assert.equal(calls(), 0);
+  assert.equal(game.state.playerScore + game.state.cpuScore, 0);
+  // the computer's sequence is the same as without a tutorial: first readable round draws the first rng value
+  reach(game, 'reveal', showing('palm'));
+  assert.equal(calls(), 1);
+  assert.equal(game.state.cpuMove, 'fist');
+});
+
+test('update(0, hand) changes nothing in any tutorial step', () => {
+  const { ctx, game } = freshGame();
+  const poses = ['fist', 'palm', 'victory'];
+  for (let i = 0; i <= 3; i++) {
+    run(game, 0.3, showing(poses[Math.min(i, 2)]));
+    const before = JSON.stringify(game.state);
+    const sfx = ctx.log.sfx.length;
+    const fxn = ctx.fx.log.length;
+    for (let k = 0; k < 30; k++) game.update(0, showing(poses[Math.min(i, 2)]));
+    game.update(NaN, pinchSkip());
+    game.update(-1, pinchSkip());
+    assert.equal(JSON.stringify(game.state), before);
+    assert.equal(ctx.log.sfx.length, sfx);
+    assert.equal(ctx.fx.log.length, fxn);
+    if (i < 3) run(game, HOLD, showing(poses[i]));
+  }
+});
+
+test('draw works in every tutorial step, with and without landmarks and ghost helpers, and before any update', () => {
+  const hands = [emptyHand(), showing('thumb_up'), showing('fist'), withLandmarks('palm'), withLandmarks('victory', { held: true })];
+  for (const ghost of [null, realGhost()]) {
+    for (const hand of hands) {
+      const ctx = fakeCtx({ kit });
+      if (ghost) ctx.ghost = ghost;
+      const game = createGame(ctx);
+      game.start();
+      const g = fakeG();
+      game.draw(g);
+      game.update(0, hand);
+      game.draw(g);
+      for (let i = 0; i <= 3; i++) {
+        assert.equal(step(game), i);
+        for (let k = 0; k < 5; k++) { game.update(1 / 60, hand); game.draw(g); }
+        game.update(0, hand);
+        game.draw(g);
+        // advance to the next step by showing its pose
+        const pose = ['fist', 'palm', 'victory'][i];
+        if (i < 3) run(game, HOLD + 0.1, withLandmarks(pose));
+        game.draw(g);
+      }
+      JSON.stringify(game.state);
+    }
+  }
+  // the lesson shows the big outline and the player's own outline through ctx.ghost
+  const drawn = [];
+  const ctx = fakeCtx({ kit });
+  ctx.ghost = { ...realGhost(), draw(g, pts) { drawn.push(pts.length); } };
+  const game = createGame(ctx);
+  game.start();
+  game.update(1 / 60, withLandmarks('fist'));
+  game.draw(fakeG());
+  assert.ok(drawn.filter((n) => n === 21).length >= 2, 'the sign outline and the live hand are both drawn');
+});
+
+test('the tutorial survives a missing ctx.fx / ctx.ghost and broken landmarks', () => {
+  const ctx = fakeCtx({ kit });
+  delete ctx.fx;
+  delete ctx.ghost;
+  const game = createGame(ctx);
+  game.start();
+  const bad = makeHand({ present: true, pose: 'fist', poseHeld: 1, landmarks: [{ x: NaN, y: 0 }] });
+  const g = fakeG();
+  run(game, HOLD + 0.1, bad);
+  game.draw(g);
+  assert.equal(step(game), 1);
+});
+
+test('the tutorial state is serializable', () => {
+  const { game } = freshGame();
+  const g = fakeG();
+  game.draw(g);
+  const s = JSON.parse(JSON.stringify(game.state));
+  assert.equal(s.phase, 'tutorial');
+  assert.equal(s.tutorialStep, 0);
 });

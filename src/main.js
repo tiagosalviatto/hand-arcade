@@ -8,11 +8,12 @@ import { createSfx } from './art/sfx.js';
 import { GAMES } from './games/index.js';
 import * as kit from './ui/kit.js';
 import { createLifecycle } from './ui/lifecycle.js';
-import { createDesktop } from './ui/desktop.js';
+import { createDesktop, iconRects } from './ui/desktop.js';
 import { createCursor, CLOSE_RECT, drawCloseButton } from './ui/cursor.js';
 import { createFx } from './fx/fx.js';
 import { createGhostLayer, drawHandGhost, poseHand, placeHand } from './ui/ghost.js';
 import { createTrackingMonitor } from './ui/tracking.js';
+import { createCameraPreview } from './ui/preview.js';
 
 const W = 1280;
 const H = 720;
@@ -94,6 +95,8 @@ function boot() {
   });
   const desktop = createDesktop({ games: GAMES, art, kit, sfx, fx, ghost });
   const cursor = createCursor({ fx });
+  // Camera window (mirrored image + hand skeleton). It stays clear of the desktop icons.
+  const preview = createCameraPreview({ W, H, kit, avoid: iconRects(GAMES.length) });
   const ghostApi = { draw: drawHandGhost, poseHand, placeHand, layer: ghost };
   const lifecycle = createLifecycle({
     games: GAMES,
@@ -105,8 +108,9 @@ function boot() {
   }
 
   let input = null;
+  let source = null;       // the active source; the camera one owns the <video> shown in the preview
   let startError = null;
-  const arcade = { lifecycle, input: null, fx, ghost, tracking: monitor, desktop };
+  const arcade = { lifecycle, input: null, fx, ghost, tracking: monitor, desktop, preview };
   window.__arcade = arcade;
 
   let inputKind = null;
@@ -114,7 +118,8 @@ function boot() {
     inputKind = kind;
     startError = null;
     monitor.reset();
-    const source = kind === 'mouse' ? createMouseSource(canvas) : createCameraSource();
+    source = kind === 'mouse' ? createMouseSource(canvas) : createCameraSource();
+    preview.setInput(kind === 'mouse' ? 'mouse' : 'camera');
     input = createHandInput(source);
     arcade.input = input;
     const mine = input;
@@ -178,6 +183,7 @@ function boot() {
   window.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape' && lifecycle.current()) closeGame(true);
     if ((ev.key === 'm' || ev.key === 'M') && inputKind !== 'mouse') switchToMouse();
+    if ((ev.key === 'c' || ev.key === 'C') && !ev.repeat && !ev.ctrlKey && !ev.metaKey && !ev.altKey) preview.toggle();
   });
 
   // Real-mouse support for the error dialog.
@@ -193,6 +199,11 @@ function boot() {
     if (!errorText()) return;
     if (inMouseButton(toCanvas(ev))) switchToMouse();
   });
+
+  // The camera source's hidden <video> (null in mouse mode, before the stream starts, or after stop).
+  function cameraVideo() {
+    return source && typeof source.video === 'function' ? source.video() : null;
+  }
 
   let loggedError = null;
   function errorText() {
@@ -364,6 +375,11 @@ function boot() {
       drawCloseButton(g, kit, art, hotClose);
       hot = hotClose;
     }
+
+    // Camera window: over the world, under the hand outline and the cursor, outside the shake transform.
+    preview.setMode(lifecycle.current() ? 'game' : desktop.opening() ? 'opening' : 'desktop');
+    preview.update(dt, hand);
+    preview.draw(g, hand, cameraVideo());
 
     const paintPause = paused && !!lifecycle.current();
     if (paintPause) drawPauseDim();

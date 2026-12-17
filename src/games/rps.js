@@ -8,6 +8,10 @@ import {
 } from './rps/layout.js';
 import { createScene } from './rps/scene.js';
 import { createPlayerOutline } from './rps/outline.js';
+import {
+  TUTORIAL_STEPS, SIGN_STEPS, DEMO_STEP, TEXT as TUT_TEXT, SKIP_BTN, BOX_CENTRE,
+  createHoldTracker, createTutorialView,
+} from './rps/tutorial.js';
 
 export const meta = { id: 'rps', title: 'Pedra, Papel, Tesoura', icon: 'icon_rps' };
 
@@ -33,6 +37,10 @@ export const TUNING = {
   outlinePalm: 106,      // px: palm length (wrist to middle knuckle) of the drawn outline; fits the player panel
   chipTau: 0.04,         // s, smoothing of the "EU VEJO" chips
   confettiEvery: 0.55,   // s between confetti volleys while the player has won the match
+  // ---- tutorial (first start only)
+  tutorialHold: 0.6,     // s the asked-for sign must be shown to pass a tutorial step
+  tutorialGrace: 0.15,   // s of dropout (no hand / another pose) that does not reset the hold
+  tutorialDemoTime: 3,   // s the JO-KEN-PÔ demo step lasts before the game starts on its own
 };
 
 export const MOVES = ['fist', 'palm', 'victory']; // pedra, papel, tesoura
@@ -87,8 +95,13 @@ export function createGame(ctx) {
   const scene = createScene(ctx);
   const outline = createPlayerOutline(ctx, T);
   const cosmetic = createCosmeticRng();
+  const tutView = createTutorialView(ctx);
+  const hold = createHoldTracker(T.tutorialGrace);
 
   let phase = 'intro';
+  let started = false;      // start() has run once: later starts skip the tutorial
+  let tutorialStep = -1;    // 0..3 inside the tutorial, -1 outside
+  let tutFlashAt = -99;     // visual time of the last completed step ("Pronto!")
   let timer = 0;
   let tick = 0; // index of the countdown number currently shown (0 = first)
   let round = 1;
@@ -120,6 +133,9 @@ export function createGame(ctx) {
 
   function init() {
     phase = 'intro';
+    tutorialStep = -1;
+    tutFlashAt = -99;
+    hold.reset();
     timer = 0;
     tick = 0;
     round = 1;
@@ -155,6 +171,61 @@ export function createGame(ctx) {
     outline.unfreeze();
     ctx.sfx.play('countdown');
     beatFx();
+  }
+
+  // ---------------------------------------------------------------- tutorial (nothing here touches ctx.rng or the score)
+
+  function enterIntro() {
+    phase = 'intro';
+    tutorialStep = -1;
+    timer = 0;
+    tick = 0;
+    hold.reset();
+  }
+
+  function enterDemo() {
+    tutorialStep = DEMO_STEP;
+    timer = 0;
+    tick = 0;
+    ctx.sfx.play('countdown');
+    beatFx();
+  }
+
+  function completeStep() {
+    ctx.sfx.play('pop');
+    fx.ring(BOX_CENTRE.x, BOX_CENTRE.y, { r0: 40, r1: 190, life: 0.5, color: '#7fffd4', width: 6 });
+    fx.ring(P_CX, PALM_Y, { r0: 50, r1: 200, life: 0.45, color: '#7fffd4', width: 5 });
+    fx.burst(BOX_CENTRE.x, BOX_CENTRE.y, { count: 16, colors: BURST_COLORS, speed: [140, 380], life: [0.4, 0.8], size: [5, 10], gravity: 700 });
+    tutFlashAt = vt;
+    hold.reset();
+    if (tutorialStep + 1 >= DEMO_STEP) {
+      enterDemo();
+    } else {
+      tutorialStep += 1;
+      timer = 0;
+    }
+  }
+
+  function stepTutorial(d, hand) {
+    if (hand && hand.pinchStart && ctx.kit.hit(hand, SKIP_BTN.x, SKIP_BTN.y, SKIP_BTN.w, SKIP_BTN.h)) {
+      ctx.sfx.play('click');
+      enterIntro();
+      return;
+    }
+    if (tutorialStep < SIGN_STEPS) {
+      const want = TUTORIAL_STEPS[tutorialStep].pose;
+      const ok = !!(hand && hand.present && hand.pose === want);
+      if (hold.update(d, ok) >= T.tutorialHold - 1e-6) completeStep();
+      return;
+    }
+    // demo: JO… KEN… PÔ! on the game's own countdown rhythm, then the game starts by itself
+    const idx = Math.min(T.countdownFrom - 1, Math.floor(timer / T.countdownTick));
+    if (idx !== tick) {
+      tick = idx;
+      ctx.sfx.play(idx >= T.countdownFrom - 1 ? 'go' : 'countdown');
+      beatFx();
+    }
+    if (timer >= T.tutorialDemoTime - 1e-6) enterIntro();
   }
 
   function readMove(hand) {
@@ -261,9 +332,17 @@ export function createGame(ctx) {
     for (let i = 0; i < 3; i++) chipV[i] += ((i === target ? level : 0) - chipV[i]) * k;
   }
 
-  // Countdown beat pump: 0 outside a beat, a dip of bobAmp px and back inside it.
+  const inDemo = () => phase === 'tutorial' && tutorialStep === DEMO_STEP;
+
+  // How far the current tutorial sign has been held, 0..1 (0 outside the sign steps).
+  function tutorialFrac() {
+    if (phase !== 'tutorial' || tutorialStep < 0 || tutorialStep >= SIGN_STEPS) return 0;
+    return clamp(hold.value() / T.tutorialHold, 0, 1);
+  }
+
+  // Countdown beat pump: 0 outside a beat, a dip of bobAmp px and back inside it (also in the tutorial demo).
   function bobNow() {
-    if (phase !== 'countdown') return 0;
+    if (phase !== 'countdown' && !inDemo()) return 0;
     const u = (timer - tick * T.countdownTick) / T.beatLen;
     if (u < 0 || u >= 1) return 0;
     return T.bobAmp * (u < 0.5 ? ease.inOutQuad(u * 2) : ease.inOutQuad(2 - u * 2));
@@ -316,7 +395,7 @@ export function createGame(ctx) {
           p.scale *= 1 + amp * (1 - ease.outCubic(seg(ra, 0, 0.5)));
         }
       }
-    } else if (phase === 'countdown') {
+    } else if (phase === 'countdown' || inDemo()) {
       p.scale = lerp(0.85, 1, ease.outCubic(seg(timer, 0, 0.3)));
     } else if (phase === 'retry') {
       p.alpha = 0.7;
@@ -345,6 +424,10 @@ export function createGame(ctx) {
     } else if (phase === 'countdown') {
       style = OUTLINE_STYLES.reading;
       progress = clamp(timer / (T.countdownFrom * T.countdownTick), 0, 1);
+    } else if (phase === 'tutorial') {
+      const frac = tutorialFrac();
+      style = frac > 0 || inDemo() ? OUTLINE_STYLES.reading : OUTLINE_STYLES.neutral;
+      if (frac > 0) progress = frac;
     } else if (phase === 'retry') {
       style = OUTLINE_STYLES.weak;
       dx = Math.sin(vt * 90) * 7 * (1 - seg(timer, 0, 0.45));
@@ -363,7 +446,7 @@ export function createGame(ctx) {
     }
 
     const shownPose = frozen ? playerMove : (live ? last.pose : null);
-    if (shownPose === 'victory' && (frozen || (live && last.poseHeld >= T.minPoseHeld) || phase === 'countdown')) highlight = HL_VICTORY;
+    if (shownPose === 'victory' && (frozen || (live && last.poseHeld >= T.minPoseHeld) || phase === 'countdown' || phase === 'tutorial')) highlight = HL_VICTORY;
 
     scene.playerGlow(g, P_CX, cy, scale, alpha * vis);
 
@@ -410,7 +493,15 @@ export function createGame(ctx) {
 
     // what the game reads, in words
     const showName = frozen ? playerMove : (live && MOVES.includes(last.pose) ? last.pose : null);
-    if (frozen && phase !== 'retry') {
+    if (phase === 'tutorial' && vt - tutFlashAt < 0.8) {
+      const k = ease.outBack(seg(vt - tutFlashAt, 0, 0.25));
+      g.save();
+      g.translate(P_CX, 164);
+      g.scale(k, k);
+      g.globalAlpha = 1 - seg(vt - tutFlashAt, 0.55, 0.8);
+      scene.txt(g, TUT_TEXT.done, 0, 0, 34, '#5dff7a', 'center', true, '#02030f', 6);
+      g.restore();
+    } else if (frozen && phase !== 'retry') {
       const k = ease.outBack(seg(timer, 0, 0.25));
       g.save();
       g.translate(P_CX, 164);
@@ -431,8 +522,26 @@ export function createGame(ctx) {
     }
   }
 
+  function drawDemoCentre(g) {
+    // the three words of the call, one per beat; "PÔ!" stays until the demo ends
+    const age = timer - tick * T.countdownTick;
+    const s = lerp(1.6, 1, ease.outBack(seg(age, 0, T.numberPop)));
+    const last3 = tick >= T.countdownFrom - 1;
+    const al = last3 ? 1 : 1 - seg(age, 0.5, 0.78);
+    if (!(al > 0.001)) return;
+    const ci = clamp(tick, 0, 2);
+    g.save();
+    g.globalAlpha = al;
+    g.translate(CTR_X, CTR_Y + 30);
+    g.scale(s, s);
+    scene.txt(g, BEAT_WORDS[ci], 0, 0, last3 ? 130 : 96, BEAT_COLORS[ci], 'center', true, '#0a0a40', 12);
+    g.restore();
+  }
+
   function drawCentre(g) {
-    if (phase === 'countdown') {
+    if (inDemo()) {
+      drawDemoCentre(g);
+    } else if (phase === 'countdown') {
       const age = timer - tick * T.countdownTick;
       const s = lerp(1.6, 1, ease.outBack(seg(age, 0, T.numberPop)));
       const al = 1 - seg(age, 0.4, 0.74);
@@ -458,7 +567,10 @@ export function createGame(ctx) {
   }
 
   function drawBanners(g) {
-    if (phase === 'intro') {
+    if (inDemo()) {
+      const k = ease.outCubic(seg(timer, 0, 0.3));
+      scene.banner(g, TUT_TEXT.demo, 530, 40, '#ffffff', k, k);
+    } else if (phase === 'intro') {
       const k = ease.outCubic(seg(timer, 0.1, 0.35));
       scene.banner(g, 'Mostre a mão para a câmera', 530, 40, '#ffffff', k, k * (1 - seg(timer, T.introTime - 0.25, T.introTime)));
     } else if (phase === 'countdown') {
@@ -488,22 +600,23 @@ export function createGame(ctx) {
     const bob = bobNow();
     scene.windowFrame(g, meta.title);
     scene.arena(g, vt);
-    if (phase === 'countdown') {
+    if (phase === 'countdown' || inDemo()) {
       const u = (timer - tick * T.countdownTick) / 0.25;
       if (u >= 0 && u < 1) scene.beatFlash(g, 1 - u);
     }
-    scene.headers(g);
-    drawComputer(g, bob);
+    const tutSigns = phase === 'tutorial' && !inDemo(); // steps 0..2 give the computer's half to the lesson panel
+    scene.headers(g, !tutSigns);
+    if (!tutSigns) drawComputer(g, bob);
     drawPlayer(g, bob);
     drawCentre(g);
-    scene.scoreboard(g, vt, playerLit, cpuLit);
+    if (!tutSigns) scene.scoreboard(g, vt, playerLit, cpuLit);
     for (let i = 0; i < 3; i++) chipOut[i] = chipV[i];
     scene.chips(g, chipOut);
     drawBanners(g);
-    const live = phase === 'intro' || phase === 'countdown' || phase === 'retry';
+    const live = phase === 'intro' || phase === 'countdown' || phase === 'retry' || phase === 'tutorial';
     scene.statusBar(
       g,
-      `Rodada ${round}`,
+      phase === 'tutorial' ? TUT_TEXT.status : `Rodada ${round}`,
       'Punho = Pedra · Mão aberta = Papel · V = Tesoura',
       live ? `Detectando: ${detectedLabel(last)}` : '',
     );
@@ -522,8 +635,18 @@ export function createGame(ctx) {
   return {
     start() {
       init();
+      if (!started) { // only the very first start() of this game instance teaches; "Jogar de novo" goes straight to the intro
+        phase = 'tutorial';
+        tutorialStep = 0;
+      }
+      started = true;
       const layer = ctx.ghost && ctx.ghost.layer;
       if (layer) layer.setMode('off'); // this game draws the player's hand itself
+    },
+
+    // Leave the tutorial for the normal intro. Harmless in any other phase.
+    skipTutorial() {
+      if (phase === 'tutorial') enterIntro();
     },
 
     update(dt, hand) {
@@ -542,7 +665,9 @@ export function createGame(ctx) {
         return;
       }
       timer += d;
-      if (phase === 'intro') {
+      if (phase === 'tutorial') {
+        if (d > 0) stepTutorial(d, hand);
+      } else if (phase === 'intro') {
         if (timer >= T.introTime) enterCountdown();
       } else if (phase === 'countdown') {
         const idx = Math.min(T.countdownFrom - 1, Math.floor(timer / T.countdownTick));
@@ -562,6 +687,14 @@ export function createGame(ctx) {
 
     draw(g) {
       drawScene(g);
+      if (phase === 'tutorial') {
+        if (inDemo()) {
+          ctx.kit.bar(g, CTR_X - 150, 556, 300, 14, clamp(timer / T.tutorialDemoTime, 0, 1), { color: ctx.kit.PAL.title });
+          tutView.skipButton(g, last);
+        } else {
+          tutView.panel(g, { step: tutorialStep, frac: tutorialFrac(), stepAge: timer }, last);
+        }
+      }
       if (phase === 'over') {
         const won = winner === 'player';
         ctx.kit.endScreen(g, ctx, last || emptyHand(), {
@@ -578,7 +711,7 @@ export function createGame(ctx) {
     },
 
     get state() {
-      return { phase, round, playerScore, cpuScore, playerMove, cpuMove, lastResult, winner };
+      return { phase, round, playerScore, cpuScore, playerMove, cpuMove, lastResult, winner, tutorialStep };
     },
   };
 }

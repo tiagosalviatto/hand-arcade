@@ -121,9 +121,9 @@ export function createScene(ctx) {
     g.strokeRect(ARENA.x + 2.5, ARENA.y + 2.5, ARENA.w - 5, ARENA.h - 5);
   }
 
-  function headers(g) {
+  function headers(g, withComputer = true) {
     txt(g, 'VOCÊ', P_CX, 118, 28, COL_P, 'center', true);
-    txt(g, 'COMPUTADOR', C_CX, 118, 28, COL_C, 'center', true);
+    if (withComputer) txt(g, 'COMPUTADOR', C_CX, 118, 28, COL_C, 'center', true);
   }
 
   function drawFace(g, cx, cy, size, mood, vt) {

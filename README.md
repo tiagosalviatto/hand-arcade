@@ -78,6 +78,16 @@ São três fases, cada vilão com um golpe novo para aprender. Vencer uma fase l
 
 > **Protótipo.** As regras e os números deste jogo ainda estão sendo ajustados. O equilíbrio foi calibrado com bots que imitam o tempo de reação humano e com uma rodada de calibração em câmera real (veja [Ferramentas](#ferramentas)); ainda falta jogo de verdade com mais gente.
 
+
+### Duelo Online (protótipo)
+
+O duelo de feitiços entre duas pessoas, cada uma na sua câmera. Um jogador cria a sala e recebe um **código de 4 dígitos**; o outro digita o código num teclado na tela (por pinça) e entra. Os mesmos quatro sinais valem para os dois lados, e a mão do adversário aparece espelhada à direita: ler o sinal dele é a única dica do que vem.
+
+- Só os sinais trafegam pela rede; o vídeo nunca sai da máquina.
+- Quem cria a sala simula a partida e aplica o próprio sinal com um pequeno atraso, para compensar a latência do convidado.
+- A conexão usa o Supabase Realtime (canal de broadcast, sem servidor próprio). As credenciais públicas ficam em `src/config.js`.
+- 14 de vida para cada um, partida de até 2 minutos. Um escudo erguido em reação bloqueia; erguido no último instante devolve o golpe; feitiço de nível 2 ou 3 quebra o escudo.
+
 ### Corte de Custos
 
 ![Corte de Custos: o rastro da lâmina atravessa as peças, com pedaços voando, e o gerente espia no canto](docs/img/slice.png)

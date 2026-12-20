@@ -512,3 +512,122 @@ Median fight of the 1.1 s human: 40-90 s on every stage. Stage 3 must be harder 
   locked cards dimmed with TEXT.locked / TEXT.lockedHint; hot state under the hand), hint TEXT.selectHint.
 - `unlocked` event: popup TEXT.unlocked. The player's shield reaches full size in about 0.06 s.
 - Unknown events and snapshots without the new fields must not throw.
+
+---
+
+# Contracts v7: Duelo Online (PvP spell duel, two players, 4-digit room code)
+
+A new game, id `versus`, title `Duelo Online`, registered after `spell`. Two humans duel with the four signs of
+the spell duel. Transport: Supabase Realtime broadcast (same approach as the author's other game: a tiny
+Phoenix-protocol client, no dependency). The HOST (who created the room) runs the simulation; the GUEST sends
+its committed sign and draws what the host sends. Video never leaves the machine: only signs cross the network.
+
+## 16. Net (`src/net/realtime.js`, test `tests/net.test.mjs`)
+`export function createRealtime(config, env = {})` -> one object (one room at a time). `config` =
+`src/config.js` (`supabaseUrl`, `supabaseAnonKey`, `channelPrefix`). `env` injects everything impure so tests
+run in Node: `{ WebSocket, now() (ms, monotonic), setTimeout, clearTimeout, setInterval, clearInterval,
+random(n) (-> n random integers, default crypto.getRandomValues), storage (sessionStorage-like or null),
+doc (document-like or null, for visibilitychange) }`, each defaulting to the browser global when present.
+Port of the reference client (given to the agent) with these changes: ES module, no globals, no DOM debug line,
+topic `'realtime:' + channelPrefix + code`, codes are 4 digits `0000`-`9999`.
+API (all the reference has): `configured` (getter), `connect(code) -> Promise`, `close()`, `send(event, payload)
+-> boolean`, `on(event, fn) -> unsubscribe`, `onStatus(fn) -> unsubscribe`, `setPeer(id, nonce)`, `isForMe(p)`,
+`peerSilence()` (seconds), `newCode()`, `isCode(s)`, getters `status` (`idle|connecting|joined|reconnecting|
+closed`), `code`, `stats` (`rtt`, `rttAvg` in ms or null, ...), `clientId`, `pageNonce`. Every payload carries
+`_f` (client id) and `_n` (page nonce); ping/pong are handled inside.
+
+## 17. Rules (`src/games/versus/rules.js`, test `tests/versus-rules.test.mjs`) : pure, no drawing, no network
+- `export const TUNING` (PvP numbers) and `export function createSignTracker(tuning = TUNING)` ->
+  `{ update(dt, hand) -> committedSign, reset(), get committed(), get read(), get readTime() }`: the sign commit
+  logic of `src/games/spell.js` `trackSign` (per-sign hold: `wardSignHold` for ward, `signHold` otherwise;
+  `signDropGrace`), using `readSign` imported from `../spell.js`. Signs: `'none'|'gather'|'cast'|'ward'|'mend'`.
+- `export function createDuel(tuning = TUNING)` -> `{ reset(), step(dt, signA, signB), snapshot(), restore(snap),
+  drainEvents() }`. Two symmetric fighters, index 0 and 1. `step` takes each fighter's COMMITTED sign for this
+  step. Fully deterministic, no rng at all. `snapshot()` is a plain JSON-serialisable object, COMPACT (it
+  crosses the network 10 times a second) and complete: `restore(snapshot())` on another instance followed by the
+  same steps gives identical snapshots (tested).
+- Snapshot shape: `{ t (fight clock), over, winner (0 | 1 | -1 draw | null), f: [F, F], shots: [...] }` with
+  `F = { hp, charge, coffees, sign (committed), act ('free'|'windup'|'recover'|'stun'), actT, actTotal, lvl
+  (wind-up level), gather (0..1 progress), mend (0..1), ward (up?), wardFor, stam, broken, brokenT }` and
+  shot `{ id, o (owner 0|1), k ('spark'|'spell'), lvl, dmg, left, total }`. Numbers rounded to 3 decimals.
+- Events (`drainEvents()` returns and clears `[{ e, p (fighter index it is about), ...data }]`): `launch`,
+  `windup`, `charge`, `hit` (`dmg`, `hp`, `canceled`, `brokeWard`), `wardUp`, `wardDown`, `block`, `perfect`,
+  `wardBroken` (`byBlast`), `wardReady`, `mend`, `over` (`winner`).
+- Rules = the player side of the spell duel made symmetric (read `stepPlayer`, `resolveOnPlayer`, `hurtPlayer`,
+  `doCast` in `src/games/spell.js` and keep their semantics: gather with grace, cast edge, spark with no charge,
+  spell with wind-up, being hit loses charge and cancels a wind-up, ward stamina / break / cooldown, perfect
+  ward = +1 charge and `reflectDamage` to the attacker (a reflect cannot be blocked), level >= 2 spell breaks a
+  non-perfect ward and deals damage minus `wardBreakReduction`, coffee with mendGrace). Differences, because a
+  human cannot react to a shot in flight (a sign switch takes about 1.1 s) and the opponent's visible hand is
+  the only tell: a spark also has a wind-up (`sparkWindup`), and flights are long.
+- Starting TUNING (the agent may adjust after bot fights, and must report): `hp 8, maxCharge 3, coffees 1,
+  signHold 0.2, wardSignHold 0.06, signDropGrace 0.15, gatherTime 1.2, gatherGrace 2.5, sparkWindup 0.6,
+  sparkDamage 1, sparkRecover 0.8, castWindup 0.9, spellDamage [2, 3, 5], spellRecover 1.0, flightTime 0.9,
+  wardStamina 3.0, wardDrain 1, wardRegen 0.7, wardBreakCooldown 2.2, perfectWindow 0.9, reflectDamage 1,
+  wardBreakLevel 2, wardBreakReduction 1, mendTime 1.5, mendGrace 0.6, hitStun 0.5, matchTime 120`.
+  At `matchTime` the fight ends: more HP wins, equal HP = draw (`winner -1`). Both at 0 HP in one step = draw.
+- The test file also holds simple scripted bots (aggressor, turtle, balanced) with a ~1.1 s switch delay to
+  check: no strategy wins by doing nothing; pure turtle does not beat a balanced player; mirror matches are
+  symmetric (swapping the seats swaps the result).
+
+## 18. Session + game (`src/games/versus.js`, `src/games/versus/session.js`, test `tests/versus.test.mjs`)
+- `src/games/versus.js`: `export const meta = { id: 'versus', title: 'Duelo Online', icon: 'icon_versus' }`,
+  `createGame(ctx)` with the usual interface (`start, update(dt, hand), draw(g), stop, state`, plus `info`).
+  It uses `ctx.net` (an object with the section 16 API; `main.js` creates it from `src/config.js`). Without
+  `ctx.net`, or when `ctx.net.configured` is false, the game shows TEXT.offline and only "Sair" works.
+  Time only from `dt`; never the clock, never randomness (room codes come from `ctx.net.newCode()`).
+- Phases (`state.phase`): `'menu'` (buttons Criar sala / Entrar / ? help) -> `'creating'` (host: finding a free
+  code) -> `'waiting'` (host: code on screen) | `'join'` (guest: pinch keypad 0-9, apagar, 4 digits then
+  auto-connect) -> `'joining'` -> `'ready'` (paired: 3 s countdown) -> `'fight'` -> `'over'` (Revanche / Sair;
+  a rematch starts when BOTH asked) ; `'lost'` (peer silent > `lostAfter` 5 s or socket closed: message + Voltar
+  ao menu); `'help'` only from the menu. A "Voltar" button exists in creating / waiting / join / joining.
+  `stop()` says `bye` and closes the net.
+- Free-code check (host, phase `'creating'`): connect to a random code, send `probe`, wait `probeTime` 1.2 s;
+  any host already in that room answers `taken` (addressed with `to`/`tn`); on `taken` close and try another
+  code (max 5 tries, then TEXT.busy). After the wait the room is ours: phase `'waiting'`, and we answer later
+  probes with `taken`.
+- Wire protocol (events of `net.send`; `PROTO = 1` in every hello/welcome; mismatched -> `ver`, both show
+  TEXT.version):
+  - guest -> `hello { v }` every 1.5 s until welcomed. host -> `welcome { v, to, tn }` and `net.setPeer`; a
+    second guest gets `full { to, tn }` (guest shows TEXT.full). guest on welcome: `net.setPeer`.
+  - host -> `go { n }` when the countdown starts (n = match number, repeated every second until the fight
+    starts; the guest starts its own countdown display from it).
+  - guest -> `in { s (committed sign), q (sequence number) }` on every change and at least once a second.
+  - host -> `snap { n, k (snapshot sequence), s (duel snapshot), ev: [[seq, event], ...], d (input delay ms) }`
+    10 times a second during ready/fight/over; `ev` repeats every event of the last 1.0 s so a dropped snap
+    loses nothing; the guest plays each `seq` once.
+  - either -> `again {}` (wants a rematch), `bye {}`.
+- Fairness: the host applies its OWN committed sign `d` ms late, `d = clamp(rttAvg / 2, 0, 200)` (0 while rtt is
+  unknown), through a small delay queue, so both players' signs reach the simulation with about the same lag.
+  The host steps the duel at a fixed 60 Hz (accumulator) with fighter 0 = host, fighter 1 = guest.
+- The guest never simulates: between snaps it advances the timers of the last snapshot by dt for smooth
+  drawing (`actT`, shot `left`, `wardFor`, `t`), and applies each new snap as it comes. Its own hand slot shows
+  its local tracker's sign at once (no waiting for the echo).
+- `info` (the view-model, also what `draw` hands to the view) =
+  `{ phase, role ('host'|'guest'|null), code, typed (digits typed so far), error (TEXT key or null), countdown,
+  me (0|1), duel (latest duel snapshot or null), mySign, myRead, myReadTime, rtt, peerSilence, wantAgain,
+  peerWantsAgain, match, result ('win'|'lose'|'draw'|null) }`. View events go through
+  `view.event(type, data)` with the rules events (section 17) plus `{ mine: boolean }` telling whether the
+  event is about the local player.
+
+## 19. View (`src/games/versus/view.js`, `layout.js`, `text.js`, test `tests/versus-view.test.mjs`)
+- `createView(ctx, { TUNING, TEXT })` -> `{ reset(), release(), event(type, data), update(dt, info, hand),
+  draw(g, info, hand) }`, same pattern as `src/games/spell/view.js`. `layout.js` exports every button rect the
+  session needs for hit tests: `MENU_BTNS { create, join, help }`, `BACK_BTN`, `KEYPAD` (array of
+  `{ key: '0'..'9' | 'del', x, y, w, h }`), `OVER_BTNS { again, exit }`, `LOST_BTN`. `text.js` exports `TEXT`
+  (Portuguese) and re-exports `SIGNS`, `SIGN_ORDER` from `../spell/text.js`.
+- Fight screen: the local player on the LEFT (same hand slot, sign ring, charge pips, shield arc and stamina as
+  the spell duel: reuse `src/games/spell/scene.js` pieces where they fit, do not edit that file), the opponent
+  on the RIGHT as a mirrored ghost hand outline posed from its committed sign (`ctx.ghost.poseHand(pose)`,
+  flipped horizontally, in a different colour), with its own ring, pips, shield and wind-up glow so the tell
+  is readable. HUD: hearts and coffees for both, the match clock, a small latency chip (`rtt` ms). Projectiles
+  fly between the two hands. Outcome texts through `ctx.fx.floatText` as the spell duel does. The fight screen
+  never tells the player which sign to use.
+- Lobby screens: menu, big 4-digit code while waiting ("Passe este código ao adversário"), keypad with the
+  typed digits, connecting spinner, countdown, end screen (Vitória / Derrota / Empate, Revanche shows
+  "Aguardando o adversário…" once asked and "O adversário quer revanche!" when the peer asked), connection lost.
+  Help = the four sign cards of the spell duel.
+- New sprite `icon_versus` is NOT required: the shell draws `meta.icon` through `ctx.art`; see section 20.
+
+## 20. Shell (orchestrator): `src/games/index.js` (register), `src/main.js` (`ctx.net`), `src/art/sprites.js`
+(`icon_versus`), desktop layout for four icons, registry tests.

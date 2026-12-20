@@ -8,7 +8,7 @@ const EXPECTED_SPRITES = [
   'floppy', 'crt', 'mouse', 'pager', 'stapler', 'cdrom', 'keyboard', 'mug', 'memo', 'warning',
   'hand_rock', 'hand_paper', 'hand_scissors', 'pc_tower',
   'printer', 'printer_angry', 'printer_open', 'paper_ball', 'toner_blast', 'shield', 'shockwave', 'coffee', 'heart',
-  'icon_rps', 'icon_duel', 'icon_slice', 'icon_close',
+  'icon_rps', 'icon_duel', 'icon_slice', 'icon_versus', 'icon_close',
 ];
 
 const EXPECTED_SOUNDS = [
@@ -22,7 +22,7 @@ function balanced(g) {
 }
 
 test('SPRITES is exactly the contract list, no duplicates', () => {
-  assert.equal(EXPECTED_SPRITES.length, 27);
+  assert.equal(EXPECTED_SPRITES.length, 28);
   assert.equal(new Set(SPRITES).size, SPRITES.length);
   assert.deepEqual([...SPRITES].sort(), [...EXPECTED_SPRITES].sort());
 });

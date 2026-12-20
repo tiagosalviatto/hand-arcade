@@ -6,6 +6,8 @@ import { createMouseSource } from './core/sources/mouse.js';
 import { draw as drawSprite } from './art/sprites.js';
 import { createSfx } from './art/sfx.js';
 import { GAMES } from './games/index.js';
+import { createRealtime } from './net/realtime.js';
+import { config } from './config.js';
 import * as kit from './ui/kit.js';
 import { createLifecycle } from './ui/lifecycle.js';
 import { createDesktop, iconRects } from './ui/desktop.js';
@@ -98,9 +100,12 @@ function boot() {
   // Camera window (mirrored image + hand skeleton). It stays clear of the desktop icons.
   const preview = createCameraPreview({ W, H, kit, avoid: iconRects(GAMES.length) });
   const ghostApi = { draw: drawHandGhost, poseHand, placeHand, layer: ghost };
+  // Online play (Duelo Online): one realtime client for the page; a game that needs it opens and closes rooms.
+  let net = null;
+  try { net = createRealtime(config); } catch (e) { console.error(e); }
   const lifecycle = createLifecycle({
     games: GAMES,
-    makeCtx: (exit) => ({ W, H, rng: Math.random, sfx, art, kit, exit, fx, ghost: ghostApi }),
+    makeCtx: (exit) => ({ W, H, rng: Math.random, sfx, art, kit, exit, fx, ghost: ghostApi, net }),
   });
 
   if (motionQuery && params.get('motion') !== 'reduced' && typeof motionQuery.addEventListener === 'function') {

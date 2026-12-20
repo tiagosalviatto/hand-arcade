@@ -5,7 +5,7 @@ export const SPRITES = [
   'floppy', 'crt', 'mouse', 'pager', 'stapler', 'cdrom', 'keyboard', 'mug', 'memo', 'warning',
   'hand_rock', 'hand_paper', 'hand_scissors', 'pc_tower',
   'printer', 'printer_angry', 'printer_open', 'paper_ball', 'toner_blast', 'shield', 'shockwave', 'coffee', 'heart',
-  'icon_rps', 'icon_duel', 'icon_slice', 'icon_close',
+  'icon_rps', 'icon_duel', 'icon_slice', 'icon_versus', 'icon_close',
 ];
 
 // ---------------------------------------------------------------- palette
@@ -506,6 +506,16 @@ function iconDuel(g) {
   poly(g, [[34, -48], [10, -4], [24, -4], [14, 36], [46, -14], [30, -14], [42, -48]], YELLOW, OUT, 3);
 }
 
+// Two open hands facing each other with a bolt between them: the online duel.
+function iconVersus(g) {
+  sub(g, handPaper, -30, 8, 0.6);
+  g.save();
+  g.scale(-1, 1);
+  sub(g, handPaper, -30, 8, 0.6);
+  g.restore();
+  poly(g, [[5, -46], [-14, -4], [-3, -4], [-11, 34], [14, -12], [2, -12], [11, -46]], YELLOW, OUT, 3);
+}
+
 function iconSlice(g) {
   sub(g, floppy, 0, 0, 0.9);
   line(g, -46, 40, 46, -40, OUT, 9);                 // slash
@@ -525,7 +535,7 @@ const DRAWERS = {
   hand_rock: handRock, hand_paper: handPaper, hand_scissors: handScissors, pc_tower: pcTower,
   printer, printer_angry: printerAngry, printer_open: printerOpen,
   paper_ball: paperBall, toner_blast: tonerBlast, shield, shockwave, coffee, heart,
-  icon_rps: iconRps, icon_duel: iconDuel, icon_slice: iconSlice, icon_close: iconClose,
+  icon_rps: iconRps, icon_duel: iconDuel, icon_slice: iconSlice, icon_versus: iconVersus, icon_close: iconClose,
 };
 
 // ---------------------------------------------------------------- public API

@@ -189,7 +189,25 @@ function boot() {
     if (ev.key === 'Escape' && lifecycle.current()) closeGame(true);
     if ((ev.key === 'm' || ev.key === 'M') && inputKind !== 'mouse') switchToMouse();
     if ((ev.key === 'c' || ev.key === 'C') && !ev.repeat && !ev.ctrlKey && !ev.metaKey && !ev.altKey) preview.toggle();
+    if ((ev.key === 'f' || ev.key === 'F') && !ev.repeat && !ev.ctrlKey && !ev.metaKey && !ev.altKey) toggleFullscreen();
   });
+
+  // F toggles fullscreen on the whole page, so the CSS keeps scaling the canvas to fit.
+  function toggleFullscreen() {
+    const doc = document;
+    const el = doc.documentElement;
+    const active = doc.fullscreenElement || doc.webkitFullscreenElement;
+    const enter = el.requestFullscreen || el.webkitRequestFullscreen;
+    const exit = doc.exitFullscreen || doc.webkitExitFullscreen;
+    const fn = active ? exit : enter;
+    if (!fn) return;
+    try {
+      const p = fn.call(active ? doc : el);
+      if (p && p.catch) p.catch((err) => console.warn('[hand-arcade] fullscreen:', err && err.message));
+    } catch (err) {
+      console.warn('[hand-arcade] fullscreen:', err && err.message);
+    }
+  }
 
   // Real-mouse support for the error dialog.
   const pointer = { x: -1, y: -1 };

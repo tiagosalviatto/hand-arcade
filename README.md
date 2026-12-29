@@ -112,7 +112,8 @@ Corte o hardware velho que voa pela tela. Os objetos entram **por baixo e por ci
 | Pular um tutorial | Pinça em **Pular**. Os tutoriais só aparecem na primeira partida de cada jogo; "Jogar de novo" não os repete. |
 | `M` | Troca para o modo mouse. |
 | `C` | Mostra ou esconde a janela da câmera (também há o botão **Câmera** na barra de tarefas). |
-| `Esc` | Volta ao desktop quando há um jogo aberto. |
+| `F` | Entra ou sai da tela cheia. |
+| `Esc` | Volta ao desktop quando há um jogo aberto (em tela cheia, o primeiro `Esc` só sai da tela cheia). |
 
 No modo mouse, as teclas `1` punho, `2` mão aberta, `3` V, `4` joinha, `5` indicador e `0` nada escolhem o sinal.
 

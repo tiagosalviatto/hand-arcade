@@ -10,6 +10,7 @@ import {
 import { SIGNS, SIGN_ORDER } from './text.js';
 import { rigFor } from './rigs/index.js';
 import { VILLAINS } from './villains.js';
+import { aimOf } from '../../core/handstate.js';
 
 // ---------------------------------------------------------------- panels
 
@@ -302,8 +303,9 @@ export function drawStageSelect(g, S, env, snap, hand) {
   kit.text(g, TEXT.selectHint, 640, 664, { size: 26, bold: true, align: 'center', color: '#ffffff' });
   // a marker where the hand points (what a pinch would hit)
   if (hand && hand.present && Number.isFinite(hand.x) && Number.isFinite(hand.y)) {
-    const x = hand.x * W;
-    const y = hand.y * H;
+    const a = aimOf(hand);
+    const x = a.x * W;
+    const y = a.y * H;
     disc(g, x, y, 14 + 3 * Math.sin(S.clock * 9), 'rgba(255,255,255,0.25)', '#ffffff', 3);
     disc(g, x, y, 3.5, '#ffffff', null);
   }

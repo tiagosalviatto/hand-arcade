@@ -856,3 +856,43 @@ test('the mouse source gives a v2 state without landmarks', async () => {
     assert.deepEqual([m.point.active, m.point.x, m.point.y], [true, 0.3, 0.4]);
   });
 }
+
+// ---- aim: the cursor spot between thumb and index ----
+
+function settle(tr, lm, t0 = 0) {
+  let s;
+  for (let i = 0; i < 60; i++) s = tr.update(frame(t0 + i * DT, reduceLandmarks(lm, 'None', 'Right')));
+  return s;
+}
+
+test('aim: sits between the thumb and index tips and stays put while the pinch closes', () => {
+  const tr = createTracker();
+  const open = settle(tr, makeLandmarks({ px: 0.5, py: 0.55, gap: 0.2 }));
+  assert.equal(open.pinch, false);
+  near(open.aim.x, open.x, 1e-6, 'tips are symmetric around the palm');
+  assert.ok(open.aim.y < open.y - 0.1, 'above the palm, where the fingers are');
+  const shut = settle(tr, makeLandmarks({ px: 0.5, py: 0.55, gap: 0.02 }), 60 * DT);
+  assert.equal(shut.pinch, true);
+  near(shut.aim.x, open.aim.x, 1e-3, 'x');
+  near(shut.aim.y, open.aim.y, 1e-3, 'y');
+  assert.equal(shut.hands[0].aim, shut.aim);
+});
+
+test('aim: every edge of the screen is reachable, and it moves one way with the hand', () => {
+  const at = (px, py) => settle(createTracker(), makeLandmarks({ px, py })).aim;
+  near(at(0.5, 0.86).y, 1, 1e-3, 'bottom');
+  near(at(0.5, 0.14).y, 0, 1e-3, 'top');
+  near(at(0.14, 0.5).x, 1, 1e-3, 'right');
+  near(at(0.86, 0.5).x, 0, 1e-3, 'left');
+  let last = -1;
+  for (let py = 0.5; py <= 0.85; py += 0.02) {
+    const { y } = at(0.5, py);
+    assert.ok(y > last, `y grows at ${py}`);
+    last = y;
+  }
+});
+
+test('aim: null without landmarks (mouse), so the hand position is used', () => {
+  const s = createTracker().update(frame(0, raw(0.3, 0.4)));
+  assert.equal(s.aim, null);
+});

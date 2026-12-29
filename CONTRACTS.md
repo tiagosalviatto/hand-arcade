@@ -46,6 +46,8 @@ Defined in `src/core/handstate.js` (`emptyHand()`, `makeHand(partial)`, `POSES`)
   pinchEnd: false,    // true only on the frame the pinch ended
   pinchDist: 1,       // thumb-index distance / hand size (smaller = closer)
   pose: 'none',       // debounced: 'none' | 'fist' | 'palm' | 'victory' | 'thumb_up' | 'point'
+  aim: null,          // { x, y } smoothed middle of thumb and index tips; null without landmarks (mouse).
+                      // Read it through aimOf(hand) (core/handstate.js): the cursor and kit.hit use it.
   poseHeld: 0,        // seconds the current pose has been held continuously
   hands: []           // 0..2 entries, primary first, each:
                       // { id, x, y, vx, vy, speed, pinch, pose, handedness: 'Left'|'Right'|'' }

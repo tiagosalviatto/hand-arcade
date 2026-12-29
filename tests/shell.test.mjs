@@ -613,6 +613,27 @@ test('cursor: the ring shrinks while pinched and the cursor fades when the hand 
   assert.equal(g2.calls.arc || 0, 0, 'gone');
 });
 
+test('cursor: follows aim, agrees with kit.hit, and closes as the fingers approach', () => {
+  const aim = { x: 0.6, y: 0.3 };
+  const biggest = (pinchDist) => {
+    const hand = makeHand({ present: true, x: 0.5, y: 0.5, aim, pinchDist });
+    const cursor = createCursor();
+    for (let i = 0; i < 60; i++) cursor.update(1 / 60, hand, TR('ok'));
+    const g = fakeG();
+    const at = [];
+    const arcs = [];
+    g.translate = (x, y) => at.push([x, y]);
+    g.arc = (x, y, r) => arcs.push(r);
+    cursor.draw(g, hand);
+    assert.deepEqual(at[0], [0.6 * 1280, 0.3 * 720]);
+    return Math.max(...arcs);
+  };
+  assert.ok(biggest(1) > biggest(0.7) && biggest(0.7) > biggest(0.4));
+  const hand = makeHand({ present: true, x: 0.5, y: 0.5, aim });
+  assert.equal(kit.hit(hand, 760, 210, 20, 20), true);
+  assert.equal(kit.hit(hand, 630, 350, 20, 20), false);
+});
+
 // ---------- main ----------
 
 test('main.js imports in Node without throwing', async (t) => {

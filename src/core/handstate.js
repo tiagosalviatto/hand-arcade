@@ -15,10 +15,16 @@ export function emptyHand() {
     vx: 0, vy: 0, speed: 0,
     pinch: false, pinchStart: false, pinchEnd: false, pinchDist: 1,
     pose: 'none', poseHeld: 0,
-    held: false, aspect: 4 / 3, landmarks: null, world: null,
+    held: false, aspect: 4 / 3, landmarks: null, world: null, aim: null,
     point: { active: false, x: 0.5, y: 0.5, vx: 0, vy: 0, speed: 0 },
     hands: [],
   };
+}
+
+// Where the hand points: the middle of the thumb and index tips, or the hand itself without landmarks
+// (mouse, tests). The cursor and every "is the hand over this?" check use it, so they always agree.
+export function aimOf(hand) {
+  return (hand && hand.aim) || hand;
 }
 
 // Build a HandState from a partial. If `present` is true and `hands` was not given,
@@ -32,7 +38,7 @@ export function makeHand(partial = {}) {
     h.hands = [{
       x: h.x, y: h.y, vx: h.vx, vy: h.vy, speed: h.speed,
       pinch: h.pinch, pose: h.pose, handedness: 'Right',
-      id: 1, held: h.held, landmarks: h.landmarks, point: h.point,
+      id: 1, held: h.held, landmarks: h.landmarks, point: h.point, aim: h.aim,
     }];
   }
   return h;

@@ -12,6 +12,7 @@ import { poseHand, drawHandGhost } from './ghost.js';
 import { createTrackingMonitor } from './tracking.js';
 import { CLOSE_RECT } from './cursor.js';
 import { placePoints, lerpPoints } from './kit.js';
+import { aimOf } from '../core/handstate.js';
 
 const W = 1280;
 const H = 720;
@@ -277,8 +278,9 @@ export function createDesktop({ games, art, kit, sfx, fx, ghost }) {
     let now = 0;
     let depth = 0;
     if (count > 1 && hand && hand.present) {
-      const dx = hand.x * W - W / 2;
-      const y = hand.y * H;
+      const a = aimOf(hand);
+      const dx = a.x * W - W / 2;
+      const y = a.y * H;
       if (Math.abs(dx) > TUNING.sideZone && y > TUNING.bandTop && y < TUNING.bandBottom) {
         now = Math.sign(dx);
         depth = seg(Math.abs(dx), TUNING.sideZone, W / 2 - 60);
@@ -301,8 +303,9 @@ export function createDesktop({ games, art, kit, sfx, fx, ghost }) {
     tr = tracking || ownMonitor.update(d, hand);
     handleTracking(d, tr);
     if (hand && hand.present && Number.isFinite(hand.x) && Number.isFinite(hand.y)) {
-      hx = hand.x * W;
-      hy = hand.y * H;
+      const a = aimOf(hand);
+      hx = a.x * W;
+      hy = a.y * H;
     }
     spring(trayPinch, hand && hand.present && hand.pinch ? 1 : 0, d, TUNING.trayPinchSpring);
 

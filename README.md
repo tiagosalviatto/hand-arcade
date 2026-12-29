@@ -131,7 +131,7 @@ O jogador da esquerda da tela é sempre o 1. Sem câmera, os botões são as tec
 
 | Ação | Como |
 |---|---|
-| Mover o cursor | Mova a mão; o cursor segue o centro da palma. |
+| Mover o cursor | Mova a mão; o cursor segue o ponto médio entre o polegar e o indicador e se fecha conforme eles se aproximam. |
 | Clicar | **Pinça**: junte polegar e indicador (no mouse: botão esquerdo). |
 | Passar os jogos | Descanse a mão à esquerda ou à direita da tela: os jogos passam um a um, devagar (mais perto da borda, um pouco mais rápido). |
 | Abrir um jogo | Pinça no jogo do meio, o maior. Pinça num jogo do lado traz ele para o meio. |

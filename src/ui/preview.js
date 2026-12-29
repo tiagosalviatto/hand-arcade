@@ -7,6 +7,7 @@
 // draw (it is owned by the camera source); it may be null (mouse mode, camera still starting). Nothing is
 // read back from `g`, and the image is never sent or stored anywhere: it is only blitted to the canvas.
 import { TUNING as TRACK } from '../core/tracker.js';
+import { aimOf } from '../core/handstate.js';
 
 const TAU = Math.PI * 2;
 
@@ -202,8 +203,9 @@ export function createCameraPreview({ W = 1280, H = 720, kit, avoid = [] } = {})
 
   function overButton(hand) {
     if (!hand || !hand.present || !finite(hand.x) || !finite(hand.y)) return false;
-    const px = hand.x * W;
-    const py = hand.y * H;
+    const a = aimOf(hand);
+    const px = a.x * W;
+    const py = a.y * H;
     return px >= button.x && px <= button.x + button.w && py >= button.y && py <= button.y + button.h;
   }
 

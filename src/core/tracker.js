@@ -38,6 +38,10 @@ export const TUNING = {
   // (motion blur in a fast swipe makes single frames unreadable).
   pointGrace: 0.15,
 
+  // Cursor (`aim`): the middle of the thumb and index tips sits above and beside the palm. Within this
+  // distance of an edge (normalized) that offset fades out, so the whole screen stays reachable.
+  aimEdge: 0.35,
+
   // Hands tracked at once.
   maxHands: 2,
 
@@ -138,6 +142,7 @@ function newSlot(id) {
     held: false,   // the previous update had no observation for this hand
     ptx: newFilter(), pty: newFilter(),
     point: { active: false, x: 0.5, y: 0.5, vx: 0, vy: 0, speed: 0 },
+    aim: null, ax: newFilter(), ay: newFilter(), // smoothed cursor spot; null without landmarks
     pointSeenT: -Infinity, ext: [false, false, false, false],
     landmarks: null, // latest mapped landmarks (kept while held); null when the source has none
     world: null,     // latest 3D landmarks, same rules
@@ -206,6 +211,33 @@ function observePoint(s, t, raw, P, aspect, fresh, gap) {
   p.speed = Math.hypot(p.vx, p.vy);
 }
 
+// Palm position `p` plus offset `o`, the offset fading out near the edge it points away from.
+function reach(p, o, edge) {
+  const room = o < 0 ? 1 - p : p;
+  return clamp01(p + o * Math.min(1, room / edge));
+}
+
+// Cursor spot: the middle of the thumb and index tips, by the outline's placement rule. Closing the
+// pinch brings both tips towards this spot, so the click lands close to where the cursor already was.
+function observeAim(s, raw, P, aspect, fresh, gap) {
+  const lm = s.landmarks;
+  if (!lm) { s.aim = null; return; }
+  let cx = 0;
+  let cy = 0;
+  for (const i of PALM_POINTS) { cx += lm[i].x; cy += lm[i].y; }
+  const ox = ((lm[4].x + lm[8].x) / 2 - cx / PALM_POINTS.length) * aspect * OUTLINE_SCALE / CANVAS_ASPECT;
+  const oy = ((lm[4].y + lm[8].y) / 2 - cy / PALM_POINTS.length) * OUTLINE_SCALE;
+  if (!Number.isFinite(ox + oy)) return; // a malformed landmark must not poison the filter
+  const restart = fresh || !s.aim;
+  if (!restart && !(gap > 0)) return;
+  if (restart) { s.ax = newFilter(); s.ay = newFilter(); }
+  const dt = restart ? 1 : gap;
+  s.aim = {
+    x: filterStep(s.ax, reach(raw.x, ox, P.aimEdge), dt, P),
+    y: filterStep(s.ay, reach(raw.y, oy, P.aimEdge), dt, P),
+  };
+}
+
 function observe(s, t, raw, P, aspect) {
   const g = mapGesture(raw.gesture);
   const gap = t - s.lastT;
@@ -243,6 +275,7 @@ function observe(s, t, raw, P, aspect) {
   s.world = Array.isArray(raw.world) && raw.world.length >= 21 ? raw.world : null;
   if (raw.handedness) s.handedness = raw.handedness;
   observePoint(s, t, raw, P, aspect, fresh, gap);
+  observeAim(s, raw, P, aspect, fresh, gap);
 
   // Pinch with hysteresis.
   const d = raw.pinchDist;
@@ -289,6 +322,7 @@ function slotView(s) {
     pinch: s.pinch, pose: s.pose, handedness: s.handedness,
     held: s.held, landmarks: s.landmarks,
     point: { ...s.point },
+    aim: s.aim,
   };
 }
 
@@ -400,6 +434,7 @@ export function createTracker(opts) {
         landmarks: v.landmarks,
         world: primary.world,
         point: v.point,
+        aim: v.aim,
         hands,
       };
     },

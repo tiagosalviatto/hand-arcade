@@ -1,5 +1,6 @@
 // UI kit: Windows-95 look, canvas drawing helpers. See CONTRACTS.md section 4.
 // Pure canvas calls; no DOM access.
+import { aimOf } from '../core/handstate.js';
 
 export const PAL = {
   desk: '#008080', face: '#c0c0c0', light: '#ffffff', shadow: '#808080', dark: '#000000',
@@ -91,8 +92,9 @@ export function button(g, x, y, w, h, label, opts = {}) {
 
 export function hit(hand, x, y, w, h) {
   if (!hand || !hand.present) return false;
-  const px = hand.x * CANVAS_W;
-  const py = hand.y * CANVAS_H;
+  const a = aimOf(hand);
+  const px = a.x * CANVAS_W;
+  const py = a.y * CANVAS_H;
   return px >= x && px <= x + w && py >= y && py <= y + h;
 }
 

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createGame, meta, TUNING, pointsLeft } from '../src/games/quiz.js';
+import { createGame, meta, TUNING } from '../src/games/quiz.js';
 import { createSeats, HAND_TUNING } from '../src/games/quiz/hands.js';
 import { TIERS, createDealer } from '../src/games/quiz/questions.js';
 import { drawHost, drawContestant, LOOKS } from '../src/games/quiz/people.js';
@@ -86,8 +86,7 @@ test('tracker: two RIGHT hands keep their own identity through order flips, drop
 test('question bank: four different options, no repeated question, short enough to read', () => {
   const seen = new Set();
   TIERS.forEach((tier, t) => {
-    const need = TUNING.rounds.filter((r) => r.tier === t).reduce((n, r) => n + r.questions, 0);
-    assert.ok(tier.length >= need * 4, `tier ${t} is good for several matches`);
+    assert.ok(tier.length >= 30, `tier ${t} is good for several matches`);
     for (const q of tier) {
       assert.equal(q.length, 6, q[1]);
       assert.equal(new Set(q.slice(2)).size, 4, q[1]);
@@ -129,7 +128,7 @@ function toAsk(seed = 1) {
   runUntil(o.game, (s) => s.phase === 'ask', duo('fist', 'fist'), 10);
   return o;
 }
-const wrongOf = (s) => [0, 1, 2, 3].find((o) => o !== s.answer && !s.struck.includes(o));
+const wrongOf = (s) => [0, 1, 2, 3].find((o) => o !== s.answer && !s.struck.includes(o) && !s.removed.includes(o));
 const settle = (game) => runUntil(game, (s) => s.phase !== 'suspense', duo('fist', 'fist'), 5);
 const show = (who, n) => (who ? duo('fist', n) : duo(n, 'fist'));
 
@@ -200,12 +199,12 @@ test('right answer: 1 to 4 fingers held lock it, the open hand itself answers no
   assert.equal(game.state.phase, 'suspense');
   settle(game);
   assert.equal(game.state.phase, 'right');
-  assert.deepEqual(game.state.scores, [100, 0]);
+  assert.deepEqual(game.state.scores, [1, 0]);
   assert.equal(game.state.stats[0].right, 1);
   for (const s of ['buzz1', 'lock', 'ding', 'fanfare', 'applause']) assert.ok(ctx.log.sfx.includes(s), s);
 });
 
-test('wrong answer passes the question on; the wrong option is dead; the steal scores in full', () => {
+test('wrong answer passes the question on; the wrong option is dead; the steal is worth one point', () => {
   const { game } = toAsk();
   run(game, 0.1, duo('palm', 'fist'));
   const bad = wrongOf(game.state);
@@ -219,7 +218,7 @@ test('wrong answer passes the question on; the wrong option is dead; the steal s
   assert.equal(game.state.phase, 'answer', 'the struck option cannot be picked again');
   run(game, TUNING.answerHold + 0.1, show(1, game.state.answer + 1));
   settle(game);
-  assert.deepEqual(game.state.scores, [0, 100]);
+  assert.deepEqual(game.state.scores, [0, 1]);
   assert.equal(game.state.stats[1].steals, 1);
 });
 
@@ -257,41 +256,75 @@ function playOut(game, plan, onFrame = () => {}) {
   }
 }
 
-test('the ladder grows: every round is worth more and never costs less; the final can turn the game', () => {
-  const r = TUNING.rounds;
-  for (let i = 1; i < r.length; i++) {
-    assert.ok(r[i].value > r[i - 1].value);
-    assert.ok(r[i].penalty >= r[i - 1].penalty);
-    assert.ok(r[i].suspense > r[i - 1].suspense);
-  }
-  assert.ok(r.at(-1).value > r.at(-2).value * r.at(-2).questions, 'the final outweighs the whole round before it');
-  assert.equal(pointsLeft(0, 0), r.reduce((n, x) => n + x.value * x.questions, 0));
-  assert.equal(pointsLeft(3, 0), 1000);
+test('scoring is gentle: values climb 1, 2, 3 and a mistake never costs more than a point', () => {
+  assert.deepEqual(TUNING.rounds.map((r) => r.value), [1, 2, 3]);
+  assert.equal(TUNING.penalty, 1);
+  assert.equal(TUNING.goal, 10);
+  // pressing blind (1 in 4) never pays, even before counting the steal it gives away
+  for (const r of TUNING.rounds) assert.ok(r.value * 0.25 - TUNING.penalty * 0.75 <= 0);
 });
 
-test('a whole match: player 1 sweeps, wrong presses cost points but never below zero', () => {
+test('a whole match: first to 10 wins at once; wrong presses never go below zero', () => {
   const { game } = lobby(3);
   playOut(game, () => ({ who: 0, right: true }));
   assert.equal(game.state.winner, 0);
-  assert.deepEqual(game.state.scores, [pointsLeft(0, 0), 0]);
-  assert.equal(game.state.asked, 11);
+  assert.deepEqual(game.state.scores, [10, 0]);
+  assert.equal(game.state.asked, 7, '4 x 1 + 3 x 2');
   const b = lobby(5).game;
-  playOut(b, (s) => (s.round < 3 ? { who: s.qIndex % 2, right: s.qIndex % 2 === 0 } : { who: 0, right: false, steal: true }));
-  assert.ok(b.state.scores.every((x) => x >= 0), String(b.state.scores));
-  assert.equal(b.state.winner, 1, 'the final was stolen');
+  const lows = [];
+  playOut(b, (s) => { lows.push(...s.scores); return { who: 0, right: false, steal: true }; });
+  assert.ok(Math.min(...lows) >= 0);
+  assert.deepEqual([b.state.winner, b.state.scores[1], b.state.asked], [1, 10, 10], 'ten steals of one point');
 });
 
-test('a tie goes to tie-break questions until somebody leads', () => {
-  const { game } = lobby(8);
-  let ties = 0;
+test('a press that goes wrong costs exactly one point in every block', () => {
+  const { game } = lobby(6);
+  const seen = new Set();
+  let before = null;
   playOut(game, (s) => {
-    if (s.round < TUNING.rounds.length) return null;             // nobody ever presses: 0 x 0
-    if (s.phase === 'ask' && s.round === TUNING.rounds.length) { ties += 1; return null; }
-    return { who: 1, right: true };
+    if (s.phase === 'ask') before = s.scores[0];
+    return { who: 0, right: s.asked % 2 === 1 };
+  }, () => {
+    const s = game.state;
+    if (s.phase === 'wrong' && !s.stealing && before > 0) { assert.equal(s.scores[0], before - 1); seen.add(s.round); }
   });
-  assert.ok(ties > 0);
+  assert.ok(seen.size >= 2, [...seen].join());
+});
+
+test('a match nobody scores in goes on; after question 20 the first to lead wins', () => {
+  const { game } = lobby(8);
+  playOut(game, (s) => (s.asked < TUNING.maxQuestions + 2 ? null : { who: 1, right: true }));
   assert.equal(game.state.winner, 1);
-  assert.deepEqual(game.state.scores, [0, TUNING.tieBreak.value]);
+  assert.equal(game.state.asked, TUNING.maxQuestions + 2);
+  assert.deepEqual(game.state.scores, [0, 3]);
+});
+
+test('cards: a held thumbs-up leaves two options, once per match; a mistake brings them back for the rival', () => {
+  const { game, ctx } = toAsk(2);
+  run(game, 0.1, duo('palm', 'fist'));
+  run(game, TUNING.helpGuard + TUNING.helpHold - 0.2, duo('thumb_up', 'fist'));
+  assert.deepEqual(game.state.removed, [], 'not held long enough');
+  const left = game.state.timeLeft;
+  run(game, 0.3, duo('thumb_up', 'fist'));
+  const s = game.state;
+  assert.equal(s.removed.length, 2);
+  assert.ok(!s.removed.includes(s.answer));
+  assert.deepEqual(s.help, [false, true]);
+  assert.ok(s.timeLeft > left + TUNING.helpTime - 0.5);
+  assert.ok(ctx.log.sfx.includes('combo'));
+  run(game, 1, show(0, s.removed[0] + 1));
+  assert.equal(game.state.phase, 'answer', 'a removed option cannot be picked');
+  run(game, 1.2, duo('thumb_up', 'fist'));
+  assert.equal(game.state.removed.length, 2, 'only once');
+  run(game, TUNING.answerHold + 0.1, show(0, wrongOf(game.state) + 1));
+  settle(game);
+  assert.equal(game.state.phase, 'wrong');
+  runUntil(game, (x) => x.phase === 'answer', duo('fist', 'fist'), 5);
+  assert.deepEqual([game.state.removed.length, game.state.struck.length], [0, 1]);
+  game.key('j');
+  run(game, 0.05, duo('fist', 'fist'));
+  assert.equal(game.state.removed.length, 1, 'on a steal two options are left as well');
+  game.draw(fakeG());
 });
 
 test('end: a held thumbs-up from either player is a rematch from zero; the exit button leaves', () => {

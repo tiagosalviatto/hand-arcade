@@ -1,7 +1,9 @@
 // Office Quizz: a game show for two players, one hand each, in front of the same camera.
 // Both keep the hand closed. The question and its four options go up together and the buttons are live at once:
 // opening the hand IS pressing the button. Whoever opens first answers with 1 to 4 fingers. A wrong answer (or
-// none) hands the question to the other player. Every round is worth more, costs more and leaves less time.
+// none) hands the question to the other player. First to 10 points wins: the blocks go from 1 to 3 points a
+// question, a wrong press always costs a single point, and each player has one help, the cards, called with a
+// thumbs-up while answering: two wrong options leave the screen.
 // This file holds the RULES only. Drawing and sound live in quiz/view.js.
 import { createSeats, emptySeat, HAND_TUNING } from './quiz/hands.js';
 import { createDealer, TIERS } from './quiz/questions.js';
@@ -10,18 +12,24 @@ import { createView } from './quiz/view.js';
 export const meta = { id: 'quiz', title: 'Office Quizz', icon: 'icon_quiz' };
 
 export const TUNING = {
-  // ---- the ladder. value: points for a right answer (the steal is worth the same). penalty: points lost by a
-  // player who pressed the button and got it wrong (never below zero). askTime: seconds to press the button.
-  // answerTime: seconds to answer after pressing. suspense: drum roll before the result.
+  goal: 10,               // points that win the match
+  // ---- the blocks. questions: how many before the next block. value: points for the player who pressed and got
+  // it right. askTime: seconds to press the button. answerTime: seconds to answer after pressing. suspense: drum
+  // roll before the result.
   rounds: [
-    { name: 'Estagiário', questions: 4, tier: 0, value: 100, penalty: 0, askTime: 15, answerTime: 7, suspense: 0.7 },
-    { name: 'Analista', questions: 3, tier: 1, value: 200, penalty: 100, askTime: 14, answerTime: 6, suspense: 1.0 },
-    { name: 'Gerente', questions: 3, tier: 2, value: 300, penalty: 300, askTime: 14, answerTime: 5.5, suspense: 1.3 },
-    { name: 'Presidência', questions: 1, tier: 3, value: 1000, penalty: 1000, askTime: 18, answerTime: 6, suspense: 2.2, final: true },
+    { name: 'Aquecimento', questions: 4, tier: 0, value: 1, askTime: 15, answerTime: 7, suspense: 0.8 },
+    { name: 'Esquentou', questions: 4, tier: 1, value: 2, askTime: 15, answerTime: 7, suspense: 1.1 },
+    { name: 'Hora da verdade', questions: Infinity, tier: 2, value: 3, askTime: 16, answerTime: 7, suspense: 1.5 },
   ],
-  // played after the last round, one question at a time, while the score is tied
-  tieBreak: { name: 'Desempate', questions: 1, tier: 2, value: 500, penalty: 0, askTime: 14, answerTime: 5.5, suspense: 1.4, tie: true },
+  penalty: 1,             // points lost by a player who pressed and got it wrong (never below zero)
+  stealValue: 1,          // points for answering a question the other player missed
   stealExtra: 1.5,        // extra answer time for a steal: that hand starts closed and its owner was not ready
+  maxQuestions: 20,       // from here on whoever leads wins, so an even match also ends
+  // ---- the cards: once per player and match
+  helpHold: 0.7,          // thumbs-up held this long while answering
+  helpGuard: 0.5,         // not right after the turn starts: the hand is still moving
+  helpTime: 3,            // seconds given back
+  helpLeaves: 2,          // options left on the screen
   // ---- reading the hands
   buzzHold: 0.05,         // an open hand must last this long: two camera frames, so one bad frame never presses
   answerHold: 0.6,        // 1 to 4 fingers held this long lock the answer
@@ -56,16 +64,6 @@ function startRound() {
   } catch (e) { return 0; }
 }
 
-// How much the whole ladder is worth, and the points still to be won from a given question on.
-export function pointsLeft(round, index, T = TUNING) {
-  let sum = 0;
-  T.rounds.forEach((r, i) => {
-    if (i > round) sum += r.questions * r.value;
-    else if (i === round) sum += Math.max(0, r.questions - index) * r.value;
-  });
-  return sum;
-}
-
 export function createGame(ctx) {
   const T = TUNING;
   const view = (ctx.quizView || createView)(ctx, { TUNING, START_BTN });
@@ -74,11 +72,12 @@ export function createGame(ctx) {
 
   let phase = 'intro';
   let phaseT = 0;
-  let roundIndex = 0;         // rounds.length and beyond = tie break
+  let roundIndex = 0;
   let qIndex = 0;             // question inside the round
   let asked = 0;
   let question = null;
   let struck = [];            // options already given wrong
+  let removed = [];           // options taken away by the cards, for this answer only
   let timeLimit = 0;
   let timeLeft = 0;
   let turn = -1;              // who is answering
@@ -94,18 +93,20 @@ export function createGame(ctx) {
   let landmarks = false;
   let players = [];
   let listening = false;
-  const keys = { buzz: [false, false], option: null, confirm: false };
+  const keys = { buzz: [false, false], option: null, confirm: false, help: false };
 
   const freshPlayer = () => ({
-    score: 0, stats: emptyStats(), tested: false,
+    score: 0, stats: emptyStats(), tested: false, help: true, helpT: 0,
     armed: false, goneT: 0, closedT: 0, openT: 0, onset: 0,
     value: 0, holdT: 0, graceT: 0,
   });
 
-  const round = () => T.rounds[roundIndex] || T.tieBreak;
+  const round = () => T.rounds[roundIndex];
+  const dead = (o) => struck.includes(o) || removed.includes(o);
+  const prize = () => (stealing ? T.stealValue : round().value);
   const emit = (type, data) => view.event(type, data || {});
 
-  function clearKeys() { keys.buzz[0] = false; keys.buzz[1] = false; keys.option = null; keys.confirm = false; }
+  function clearKeys() { keys.buzz[0] = false; keys.buzz[1] = false; keys.option = null; keys.confirm = false; keys.help = false; }
   function go(next) { phase = next; phaseT = 0; }
   function clearHold(p) { p.value = 0; p.holdT = 0; p.graceT = 0; }
 
@@ -124,21 +125,27 @@ export function createGame(ctx) {
   function enterRound() {
     question = null;
     struck = [];
+    removed = [];
     turn = -1;
+    stealing = false;
     locked = null;
     go('round');
     emit('round', { index: roundIndex, round: round() });
   }
 
+  // A right answer to the coming question ends the match for this player.
+  const canWin = () => players.map((p) => p.score + round().value >= T.goal);
+
   function enterReady() {
     question = null;
     struck = [];
+    removed = [];
     turn = -1;
     stealing = false;
     locked = null;
     gateT = 0;
     go('ready');
-    emit('ready', { round: round(), index: qIndex });
+    emit('ready', { round: round(), index: qIndex, point: canWin() });
   }
 
   function enterAsk() {
@@ -157,6 +164,8 @@ export function createGame(ctx) {
     locked = null;
     timeLimit = round().answerTime + (steal ? T.stealExtra : 0);
     timeLeft = timeLimit;
+    removed = [];
+    players[who].helpT = 0;
     clearHold(players[who]);
     keys.option = null;
     go('answer');
@@ -172,6 +181,20 @@ export function createGame(ctx) {
     enterAnswer(who, false);
   }
 
+  // The cards: wrong options leave the screen until two are left. If the answer is still wrong they come back
+  // for the other player (see enterAnswer), so calling them never hands over a free point.
+  function playCards() {
+    const p = players[turn];
+    const wrong = [0, 1, 2, 3].filter((o) => o !== question.answer && !dead(o));
+    while (wrong.length > T.helpLeaves - 1) removed.push(wrong.splice(Math.min(wrong.length - 1, Math.floor(ctx.rng() * wrong.length)), 1)[0]);
+    p.help = false;
+    p.helpT = 0;
+    clearHold(p);
+    timeLeft += T.helpTime;
+    timeLimit = Math.max(timeLimit, timeLeft);
+    emit('help', { who: turn, removed: removed.slice() });
+  }
+
   function lock(option) {
     locked = option;
     go('suspense');
@@ -181,7 +204,7 @@ export function createGame(ctx) {
   function settle() {
     const p = players[turn];
     if (locked === question.answer) {
-      gain = round().value;
+      gain = prize();
       p.score += gain;
       p.stats.right += 1;
       if (stealing) p.stats.steals += 1;
@@ -194,7 +217,7 @@ export function createGame(ctx) {
   function fail(timeout) {
     const p = players[turn];
     p.stats.wrong += 1;
-    gain = stealing ? 0 : -Math.min(p.score, round().penalty);   // only the player who pressed pays
+    gain = stealing ? 0 : -Math.min(p.score, T.penalty);   // only the player who pressed pays
     p.score += gain;
     if (!timeout) struck.push(locked);
     go('wrong');
@@ -208,10 +231,10 @@ export function createGame(ctx) {
   }
 
   function nextQuestion() {
+    const [a, b] = players.map((p) => p.score);
+    if (Math.max(a, b) >= T.goal || (asked >= T.maxQuestions && a !== b)) { finish(); return; }
     qIndex += 1;
     if (qIndex < round().questions) { enterReady(); return; }
-    const tied = players[0].score === players[1].score;
-    if (roundIndex + 1 >= T.rounds.length && !tied) { finish(); return; }
     qIndex = 0;
     roundIndex += 1;
     enterRound();
@@ -260,16 +283,24 @@ export function createGame(ctx) {
     if (keys.option !== null) {
       const o = keys.option;
       keys.option = null;
-      if (!struck.includes(o)) return o;
+      if (!dead(o)) return o;
     }
     const p = players[turn];
     const s = seats[turn];
     if (phaseT < T.answerGuard) return -1;
-    const v = s.present && !struck.includes(s.value - 1) ? s.value : 0;
+    const v = s.present && !dead(s.value - 1) ? s.value : 0;
     if (v > 0 && v === p.value) { p.holdT += dt; p.graceT = 0; }
     else if (v > 0) { p.value = v; p.holdT = 0; p.graceT = 0; }
     else { p.graceT += dt; if (p.graceT > T.readGrace) clearHold(p); }
     return p.value > 0 && p.holdT >= T.answerHold ? p.value - 1 : -1;
+  }
+
+  // True when the answering player has just called the cards.
+  function readHelp(dt) {
+    const p = players[turn];
+    if (!p.help) return false;
+    p.helpT = seats[turn].joinha && phaseT >= T.helpGuard ? p.helpT + dt : 0;
+    return keys.help || p.helpT >= T.helpHold;
   }
 
   const bothClosed = () => manual || (seats[0].closed && seats[1].closed);
@@ -304,10 +335,11 @@ export function createGame(ctx) {
     },
 
     // Keyboard version (no camera), also the test entry point: A and L are the two buttons, 1 to 4 answer,
-    // Enter or space starts.
+    // J calls the cards, Enter or space starts.
     key(k) {
       if (k === 'a' || k === 'A') keys.buzz[0] = true;
       else if (k === 'l' || k === 'L') keys.buzz[1] = true;
+      else if (k === 'j' || k === 'J') keys.help = true;
       else if (k === 'Enter' || k === ' ') keys.confirm = true;
       else if (k === '1' || k === '2' || k === '3' || k === '4') keys.option = +k - 1;
     },
@@ -342,7 +374,8 @@ export function createGame(ctx) {
       } else if (phase === 'answer') {
         timeLeft = Math.max(0, timeLeft - dt);
         const o = readAnswer(dt);
-        if (o >= 0) lock(o);
+        if (o < 0 && readHelp(dt)) playCards();
+        else if (o >= 0) lock(o);
         else if (timeLeft <= 0) fail(true);
       } else if (phase === 'suspense') {
         if (phaseT >= round().suspense) settle();
@@ -383,10 +416,12 @@ export function createGame(ctx) {
     get info() {
       const r = round();
       return {
-        phase, phaseT, round: r, roundIndex, rounds: T.rounds, qIndex, asked, question, struck, timeLimit, timeLeft,
+        phase, phaseT, round: r, roundIndex, qIndex, asked, question, struck, removed, timeLimit, timeLeft,
         turn, stealing, locked, gain, manual, winner, seats, landmarks, players,
+        goal: T.goal, prize: prize(), canWin: canWin(), last: asked + 1 >= T.maxQuestions,
         // points the answering player would lose right now
-        risk: turn >= 0 && !stealing ? Math.min(players[turn].score, r.penalty) : 0,
+        risk: turn >= 0 && !stealing ? Math.min(players[turn].score, T.penalty) : 0,
+        helpFrac: turn >= 0 && phase === 'answer' ? Math.min(1, players[turn].helpT / T.helpHold) : 0,
         hold: turn >= 0 && phase === 'answer' && players[turn].value > 0
           ? { option: players[turn].value - 1, frac: Math.min(1, players[turn].holdT / T.answerHold) } : null,
         gateFrac: Math.min(1, gateT / (phase === 'intro' ? T.introHold : T.readyHold)),
@@ -400,7 +435,7 @@ export function createGame(ctx) {
         scores: players.map((p) => p.score), stats: players.map((p) => ({ ...p.stats })),
         armed: players.map((p) => p.armed), tested: players.map((p) => p.tested),
         question: question ? question.text : null, answer: question ? question.answer : null,
-        struck: struck.slice(), timeLeft: +timeLeft.toFixed(3), tiers: TIERS.length,
+        struck: struck.slice(), removed: removed.slice(), help: players.map((p) => p.help), timeLeft: +timeLeft.toFixed(3), tiers: TIERS.length,
       };
     },
   };

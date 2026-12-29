@@ -116,18 +116,20 @@ Programa de auditório para **duas pessoas na mesma câmera**, lado a lado, cada
 | Esperar | punho | Libera a pergunta (as duas mãos precisam estar fechadas). |
 | Apertar o botão | mão aberta | Quem abrir antes ganha a vez de responder. |
 | Responder | 1 a 4 dedos | Segure por 0,6 s para travar a opção. |
+| Usar as cartas | joinha | Na sua vez de responder, uma vez por partida: tira duas opções erradas e devolve 3 s. |
 | Revanche | joinha | Na tela final, de qualquer um dos dois. |
 
-Errou ou travou? A pergunta passa para o rival, valendo o mesmo. As rodadas sobem de valor e de risco:
+Vence quem fizer **10 pontos** primeiro. As perguntas são de escola (português, matemática, ciências, história, geografia, inglês e artes) e sobem de dificuldade e de valor:
 
-| Rodada | Perguntas | Vale | Quem aperta e erra perde |
-|---|---|---|---|
-| Estagiário | 4 | 100 | nada |
-| Analista | 3 | 200 | 100 |
-| Gerente | 3 | 300 | 300 |
-| Presidência | 1 | 1000 | 1000 |
+| Bloco | Perguntas | Acerto |
+|---|---|---|
+| Aquecimento | 1 a 4 | 1 ponto |
+| Esquentou | 5 a 8 | 2 pontos |
+| Hora da verdade | 9 em diante | 3 pontos |
 
-O placar nunca fica negativo, e um empate vai para perguntas de desempate. O jogador da esquerda da tela é sempre o 1. Sem câmera, os botões são as teclas `A` e `L` e as respostas `1` a `4`. As perguntas ficam em `src/games/quiz/questions.js`.
+Apertar e errar custa sempre 1 ponto (o placar nunca fica negativo) e passa a pergunta para o rival, que pode roubar 1 ponto. Na 20ª pergunta, quem estiver na frente vence.
+
+O jogador da esquerda da tela é sempre o 1. Sem câmera, os botões são as teclas `A` e `L`, as respostas `1` a `4` e as cartas `J`. As perguntas ficam em `src/games/quiz/questions.js`.
 
 ## Controles gerais
 
@@ -152,7 +154,7 @@ Parâmetros de URL:
 |---|---|
 | `?input=mouse` | Começa já no modo mouse, sem pedir a câmera. |
 | `?game=` com `rps`, `spell`, `versus`, `slice`, `oral` ou `quiz` | Abre direto o jogo. |
-| `?rodada=3` | O Office Quizz começa na rodada indicada (1 a 4). |
+| `?rodada=3` | O Office Quizz começa no bloco indicado (1 a 3). |
 | `?motion=reduced` | Força o modo de movimento reduzido (o navegador já pede isso com `prefers-reduced-motion`). |
 
 ![O desktop da Sala de Jogos: três ícones, o cursor sobre um deles, a janela da câmera com o esqueleto da mão e a bandeja mostrando "Mão detectada"](docs/img/desktop.png)

@@ -43,7 +43,7 @@ Abra a página, libere a câmera e mostre a mão. Aponte para um ícone e **junt
 
 ![Pedra, Papel, Tesoura: a mão do jogador à esquerda, o computador à direita e o resultado da rodada](docs/img/rps.png)
 
-Melhor de três contra o computador. Quando a contagem 3, 2, 1 termina, o jogo lê o seu sinal. Se não entender, a rodada repete sem custo; se empatar, também. Na primeira vez há um tutorial curto que pede cada sinal.
+Melhor de três contra o computador. No "JO… KEN… PÔ!", abra a mão no PÔ: o jogo lê o seu sinal logo depois dele, em qualquer ângulo (de pé, deitado ou apontado para a câmera). Se não entender, a rodada repete sem custo; se empatar, também. Na primeira vez há um tutorial curto que pede cada sinal.
 
 | Sinal | Mão | Jogada |
 |---|---|---|
@@ -131,7 +131,7 @@ Parâmetros de URL:
 
 - **Contorno da mão** sobre o jogo, desenhado a partir dos 21 pontos do MediaPipe, para você ver exatamente o que o computador está lendo.
 - **Pausa automática**: se a mão some por mais de 1 s, o jogo congela e pede para você mostrar a mão de novo; ele só continua depois de 0,6 s de mão estável.
-- **Janela da câmera** com a imagem espelhada, o esqueleto da mão (ossos e pontas dos dedos), o sinal lido e os quadros por segundo. A imagem só é desenhada na tela, nunca enviada nem gravada.
+- **Janela da câmera** com a imagem espelhada, o esqueleto da mão (ossos e pontas dos dedos), o sinal lido e os quadros por segundo. A imagem só é desenhada na tela, nunca enviada nem gravada. Durante um jogo ela abre sozinha quando algo falha (mão perdida ou reconectada, sinal não reconhecido, câmera travada ou lenta, conexão fraca no duelo online) e diz qual é o problema.
 - **Tutoriais interativos** nos três jogos: você faz o sinal pedido, com o contorno de exemplo na tela, e nada pode ser perdido durante o treino.
 - **Motor de efeitos** próprio: partículas, anéis, tremor de tela, hit-stop, flashes e textos flutuantes, com teto de partículas.
 - **Nenhum arquivo de imagem ou de som no jogo**: os sprites em pixel art são desenhados com chamadas de Canvas e os 26 sons são sintetizados com WebAudio.

@@ -14,11 +14,15 @@ Poses: `fist` = pedra, `palm` = papel, `victory` = tesoura.
 Phases:
 
 1. `intro` — 1.5 s, "Mostre a mão para a câmera".
-2. `countdown` — shows 3, 2, 1 (0.8 s each, `countdown` sound each, `go` at the end).
-3. Read the move at the end of the countdown: the player's current `hand.pose` if the hand is present,
-   the pose is one of the three, and `poseHeld >= 0.15`. The computer's move is `floor(rng() * 3)` mapped to
-   `['fist','palm','victory']`, drawn at that moment.
-   - Unreadable pose or no hand -> phase `retry` for 1.2 s ("Não entendi. De novo!"), then back to `countdown`.
+2. `countdown` — "JO…", "KEN…" (0.8 s each, `countdown` sound each).
+3. `capture` — "PÔ!" (`go` sound). Players keep the fist closed until the PÔ, so the hand is read AFTER it, for 0.9 s
+   (`captureTime`), with a short build-up on screen. Every frame votes for a sign and recent frames weigh more; the window
+   stretches up to 1.4 s (`captureMax`) while the hand is still changing or unclear.
+   The sign comes from the fingers (`src/games/rps/sign.js`: how straight each finger is and how far its tip reaches, on
+   the 3D points `hand.world`), so a hand held sideways or pointed at the camera is read like an upright one. MediaPipe's label
+   only weighs in as a second opinion; without landmarks (mouse) `hand.pose` is used. The computer's move is `floor(rng() * 3)`
+   mapped to `['fist','palm','victory']`, drawn when the window closes.
+   - Unreadable sign or no hand -> phase `retry` for 1.2 s ("Não entendi. De novo!"), then back to `countdown`.
      No score change, round number unchanged.
 4. `reveal` — 2.0 s showing both moves and the round result (`win`/`lose`/`draw` sound).
    Draw: no score change, same round replays. Otherwise the winner's score +1.

@@ -12,6 +12,7 @@ export function createHandInput(source) {
   let error = null;
   let state = emptyHand();
   let lastHandT = -Infinity; // time of the last raw frame that contained a hand
+  let frames = 0;            // raw frames received since start
 
   function repeatState() {
     state = { ...state, pinchStart: false, pinchEnd: false, hands: state.hands.map((h) => ({ ...h })) };
@@ -36,6 +37,7 @@ export function createHandInput(source) {
       tracker.reset();
       state = emptyHand();
       lastHandT = -Infinity;
+      frames = 0;
       status = 'idle';
     },
 
@@ -50,6 +52,7 @@ export function createHandInput(source) {
         return repeatState();
       }
       if (frame) {
+        frames += 1;
         if (frame.hands && frame.hands.length > 0) lastHandT = frame.t;
         state = tracker.update(frame);
         return state;
@@ -61,6 +64,9 @@ export function createHandInput(source) {
       }
       return state;
     },
+
+    // Raw frames received so far: stands still when the camera freezes.
+    frames() { return frames; },
 
     status() { return status; },
     error() { return error; },

@@ -43,6 +43,9 @@ export const TUNING = {
   iconLabelH: 56,        // mirrors desktop.js LABEL_H: the clickable title strip under each icon
   avoidMargin: 22,       // px kept clear around an icon box (desktop hover margin 10 + a gap)
   gameAlpha: 0.8,        // whole window opacity while a game is open
+  alertContentW: 232,    // px: image width when the window opened by itself in a game, to show a problem
+  alertFade: 8,          // 1/s: fade of a window that opens or closes by itself
+  alertColors: { bad: '#c01818', warn: '#a86400', good: '#0b7a3b' },
   minAspect: 1,          // the preview follows the camera aspect inside this range
   maxAspect: 2.2,
   fpsWindow: 0.5,        // s: fps is the number of new tracker frames over this window
@@ -139,6 +142,10 @@ export function createCameraPreview({ W = 1280, H = 720, kit, avoid = [] } = {})
   const vis = { desktop: true, game: false };   // remembered per mode for the session
   let aspect = 4 / 3;
   let dirty = true;
+  let alert = null;             // problem being shown ({ id, level, text }), see src/ui/diagnosis.js
+  let dismissed = false;        // the player closed the window during this alert
+  let auto = 0;                 // 0..1 fade of the window opened by an alert
+  let shownAlert = null;        // last alert, still painted while it fades out
   const L = { x: 0, y: 0, w: 0, h: 0, cx: 0, cy: 0, cw: 0, ch: 0 };
 
   // fps: number of new tracker frames (changes of hand.t) over a short window
@@ -173,7 +180,7 @@ export function createCameraPreview({ W = 1280, H = 720, kit, avoid = [] } = {})
     if (!dirty) return;
     dirty = false;
     if (mode === 'game') {
-      const cw = T.gameContentW;
+      const cw = vis.game || !shownAlert ? T.gameContentW : T.alertContentW;
       const ch = Math.round(cw / aspect);
       fill(T.gameMargin, H - T.gameMargin - (ch + chromeH), cw, ch);
       return;
@@ -188,6 +195,8 @@ export function createCameraPreview({ W = 1280, H = 720, kit, avoid = [] } = {})
       cw -= T.widthStep;
     }
   }
+
+  const alerting = () => !!alert && !dismissed;
 
   const key = () => (mode === 'game' ? 'game' : 'desktop');
 
@@ -211,6 +220,7 @@ export function createCameraPreview({ W = 1280, H = 720, kit, avoid = [] } = {})
       acc = 0;
       fpsText = `${Math.round(fps)} fps`;
     }
+    auto = clamp(auto + (alerting() ? 1 : -1) * T.alertFade * d, 0, 1);
     hot = mode === 'desktop' && overButton(hand);
     if (hot && hand.pinchStart) toggle();
   }
@@ -244,7 +254,7 @@ export function createCameraPreview({ W = 1280, H = 720, kit, avoid = [] } = {})
     g.setLineDash([4, 4]);
     g.strokeRect(L.cx + m * L.cw + 0.5, L.cy + m * L.ch + 0.5, L.cw * (1 - 2 * m), L.ch * (1 - 2 * m));
     g.setLineDash([]);
-    if (L.cw >= 224) {
+    if (L.cw >= 224 && !alerting()) { // the alert strip covers this corner
       kit.text(g, 'zona ativa', L.cx + m * L.cw + 5, L.cy + m * L.ch + 13, { size: 11, color: T.zoneTextColor });
     }
   }
@@ -338,6 +348,18 @@ export function createCameraPreview({ W = 1280, H = 720, kit, avoid = [] } = {})
     }
   }
 
+  // The problem, in words, on a strip across the top of the image.
+  function drawAlert(g) {
+    const size = clamp(Math.floor((L.cw * 0.9) / (shownAlert.text.length * 0.55)), 11, 20);
+    const color = T.alertColors[shownAlert.level] || T.alertColors.warn;
+    g.fillStyle = color;
+    g.fillRect(L.cx, L.cy, L.cw, size + 12);
+    kit.text(g, shownAlert.text, L.cx + L.cw / 2, L.cy + (size + 12) / 2, { size, bold: true, align: 'center', baseline: 'middle', color: '#ffffff' });
+    g.strokeStyle = color;
+    g.lineWidth = 4;
+    g.strokeRect(L.cx + 2, L.cy + 2, L.cw - 4, L.ch - 4);
+  }
+
   function drawToggle(g) {
     kit.button(g, button.x, button.y, button.w, button.h, T.buttonLabel, { hot, pressed: vis.desktop });
   }
@@ -346,7 +368,8 @@ export function createCameraPreview({ W = 1280, H = 720, kit, avoid = [] } = {})
     if (mode === 'opening') return;
     const isGame = mode === 'game';
     if (!isGame) drawToggle(g);
-    if (!vis[key()]) return;
+    const pinned = vis[key()];
+    if (!pinned && !(auto > 0)) return;
 
     const ready = videoReady(video);
     const va = ready ? videoAspect(video) : 0;
@@ -355,7 +378,8 @@ export function createCameraPreview({ W = 1280, H = 720, kit, avoid = [] } = {})
     layout();
 
     g.save();
-    if (isGame) g.globalAlpha = T.gameAlpha;
+    if (!pinned) g.globalAlpha = auto;
+    else if (isGame) g.globalAlpha = alerting() ? 1 : T.gameAlpha;
     kit.panel(g, L.x, L.y, L.w, L.h, { title: T.title });
     g.fillStyle = '#0e2224';
     g.fillRect(L.cx, L.cy, L.cw, L.ch);
@@ -373,6 +397,7 @@ export function createCameraPreview({ W = 1280, H = 720, kit, avoid = [] } = {})
     g.restore();
 
     drawLabel(g, h);
+    if (shownAlert && (alerting() || !pinned)) drawAlert(g);
     g.strokeStyle = '#000000';
     g.lineWidth = 1;
     g.strokeRect(L.cx + 0.5, L.cy + 0.5, L.cw - 1, L.ch - 1);
@@ -381,15 +406,31 @@ export function createCameraPreview({ W = 1280, H = 720, kit, avoid = [] } = {})
 
   /* ---------------- control ---------------- */
 
-  function setVisible(v) { vis[key()] = !!v; }
-  function toggle() { vis[key()] = !vis[key()]; }
+  const shown = () => vis[key()] || alerting();
+  function setVisible(v) {
+    if (vis[key()] !== !!v) dirty = true;
+    vis[key()] = !!v;
+    if (!v && alert) dismissed = true; // closing it by hand holds until the next problem
+  }
+  function toggle() { setVisible(!shown()); }
+
+  // The current problem, or null. Opens the window by itself while there is one.
+  function setAlert(a) {
+    const next = a || null;
+    if (next === alert) return;
+    if (!next) dismissed = false;
+    alert = next;
+    if (next) shownAlert = next;
+    dirty = true;
+  }
 
   return {
     update,
     draw,
     toggle,
     setVisible,
-    visible: () => vis[key()],
+    setAlert,
+    visible: shown,
     // Panel rectangle for the current mode (a copy; the panel may resize with the camera aspect).
     rect() {
       layout();
@@ -405,7 +446,7 @@ export function createCameraPreview({ W = 1280, H = 720, kit, avoid = [] } = {})
     // 'desktop' | 'game' | 'opening'. The shell calls it every frame.
     setMode(m) {
       const next = m === 'game' || m === 'opening' ? m : 'desktop';
-      if (next !== mode) { mode = next; dirty = true; }
+      if (next !== mode) { mode = next; dirty = true; auto = 0; }
     },
     mode: () => mode,
     // 'camera' | 'mouse': what the "no image" message says, and whether the fps is shown.

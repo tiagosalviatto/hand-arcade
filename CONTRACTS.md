@@ -210,6 +210,7 @@ never import them from `src/`, never edit them.
   held: false,        // present, but the latest frame had no observation of the primary hand (inside lostGrace)
   aspect: 4 / 3,      // width/height of the source image the landmarks came from
   landmarks: null,    // primary hand: 21 x {x, y}, or null when the source has no landmarks (mouse)
+  world: null,        // primary hand: 21 x {x, y, z} in metres (MediaPipe worldLandmarks, not mirrored), or null
   hands: [ { ...v1 fields, held, landmarks } ]
 }
 ```
@@ -631,3 +632,13 @@ closed`), `code`, `stats` (`rtt`, `rttAvg` in ms or null, ...), `clientId`, `pag
 
 ## 20. Shell (orchestrator): `src/games/index.js` (register), `src/main.js` (`ctx.net`), `src/art/sprites.js`
 (`icon_versus`), desktop layout for four icons, registry tests.
+
+## Problem window (`src/ui/diagnosis.js`)
+
+`createDiagnosis(opts?) -> { update(dt, s) -> issue | null, reset() }` (pure) picks at most one problem out of what the shell knows:
+lost / never seen / reconnected hand, hand at the edge, flickering tracking, frozen or slow camera, failed capture, and the online
+room reconnecting or slow. The shell hands it to `preview.setAlert(issue)`, and the camera window opens by itself while there is one
+(also during the auto-pause). `C` closes it until the next problem.
+
+- `createHandInput().frames()`: camera frames received since start.
+- Optional game member `captureFailed` (boolean getter): the game could not read the player's hand just now.

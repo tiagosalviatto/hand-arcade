@@ -81,6 +81,7 @@ export function createCameraSource(opts = {}) {
       lastVideoTime = video.currentTime;
       const res = recognizer.recognizeForVideo(video, performance.now());
       const landmarks = res.landmarks || [];
+      const worlds = res.worldLandmarks || [];
       const gestures = res.gestures || [];
       const handednesses = res.handednesses || res.handedness || [];
       const hands = [];
@@ -89,6 +90,7 @@ export function createCameraSource(opts = {}) {
           landmarks[i],
           gestures[i]?.[0]?.categoryName,
           handednesses[i]?.[0]?.categoryName,
+          worlds[i],
         ));
       }
       const vw = video.videoWidth;

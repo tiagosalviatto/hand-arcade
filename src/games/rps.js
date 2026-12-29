@@ -8,6 +8,7 @@ import {
 } from './rps/layout.js';
 import { createScene } from './rps/scene.js';
 import { createPlayerOutline } from './rps/outline.js';
+import { SIGNS, readSign, createSignVote } from './rps/sign.js';
 import {
   TUTORIAL_STEPS, SIGN_STEPS, DEMO_STEP, TEXT as TUT_TEXT, SKIP_BTN, BOX_CENTRE,
   createHoldTracker, createTutorialView,
@@ -17,9 +18,11 @@ export const meta = { id: 'rps', title: 'Pedra, Papel, Tesoura', icon: 'icon_rps
 
 export const TUNING = {
   introTime: 1.5,        // s, "Mostre a mão para a câmera"
-  countdownFrom: 3,      // numbers shown: 3, 2, 1
-  countdownTick: 0.8,    // s per number
-  minPoseHeld: 0.15,     // s the pose must be held when the move is read
+  countdownFrom: 3,      // beats of the call: JO, KEN, PÔ
+  countdownTick: 0.8,    // s per beat
+  captureTime: 0.9,      // s after the PÔ during which the hand is read (players open the hand ON the PÔ, not before)
+  captureMax: 1.4,       // s: the window stretches up to this while the sign is still changing or unclear
+  minPoseHeld: 0.15,     // s a sign must be held to be shown as "read" (cosmetic)
   retryTime: 1.2,        // s of "Não entendi. De novo!"
   revealTime: 2.0,       // s showing both moves and the round result
   winScore: 2,           // first to this many wins the match
@@ -43,7 +46,7 @@ export const TUNING = {
   tutorialDemoTime: 3,   // s the JO-KEN-PÔ demo step lasts before the game starts on its own
 };
 
-export const MOVES = ['fist', 'palm', 'victory']; // pedra, papel, tesoura
+export const MOVES = SIGNS; // pedra, papel, tesoura
 
 const MOVE_NAME = { fist: 'Pedra', palm: 'Papel', victory: 'Tesoura' };
 const MOVE_SPRITE = { fist: 'hand_rock', palm: 'hand_paper', victory: 'hand_scissors' };
@@ -59,14 +62,6 @@ export function judge(playerMove, cpuMove) {
   return BEATS[playerMove] === cpuMove ? 'win' : 'lose';
 }
 
-// The player's move if it is readable (hand present, one of the three poses, held long enough), else null.
-export function readPlayerMove(hand, tuning = TUNING) {
-  if (!hand || !hand.present) return null;
-  if (!MOVES.includes(hand.pose)) return null;
-  if (!(hand.poseHeld >= tuning.minPoseHeld)) return null;
-  return hand.pose;
-}
-
 export function pickCpuMove(rng) {
   const i = Math.min(MOVES.length - 1, Math.floor(rng() * MOVES.length));
   return MOVES[i];
@@ -78,9 +73,9 @@ const RESULT_TEXT = {
   draw: 'Empate — de novo!',
 };
 
-function detectedLabel(hand) {
+function detectedLabel(hand, sign) {
   if (!hand || !hand.present) return 'nenhuma mão';
-  if (MOVE_NAME[hand.pose]) return MOVE_NAME[hand.pose];
+  if (sign) return MOVE_NAME[sign];
   if (hand.pose === 'none') return '—';
   return 'pose desconhecida';
 }
@@ -97,6 +92,7 @@ export function createGame(ctx) {
   const cosmetic = createCosmeticRng();
   const tutView = createTutorialView(ctx);
   const hold = createHoldTracker(T.tutorialGrace);
+  const vote = createSignVote();
 
   let phase = 'intro';
   let started = false;      // start() has run once: later starts skip the tutorial
@@ -112,6 +108,8 @@ export function createGame(ctx) {
   let lastResult = null;
   let winner = null;
   let last = null;
+  let sign = null;          // sign the hand shows right now, or null
+  let signHeld = 0;         // s it has been shown without a change
   let overTime = 0;
 
   // visual-only state
@@ -146,6 +144,8 @@ export function createGame(ctx) {
     lastResult = null;
     winner = null;
     overTime = 0;
+    sign = null;
+    signHeld = 0;
     vt = 0;
     resolved = false;
     confettiT = 0;
@@ -171,6 +171,24 @@ export function createGame(ctx) {
     outline.unfreeze();
     ctx.sfx.play('countdown');
     beatFx();
+  }
+
+  // The PÔ: from here on the hand is being read. The closed fist of the JO and KEN does not count.
+  function enterCapture() {
+    phase = 'capture';
+    timer = 0;
+    vote.reset();
+    ctx.sfx.play('go');
+    beatFx();
+  }
+
+  // Ends the window as soon as captureTime has passed and the sign is clear; waits a little for a late hand.
+  function stepCapture(d, hand) {
+    vote.add(d, hand);
+    if (timer < T.captureTime - 1e-6) return;
+    const move = vote.settled();
+    if (move) resolveMove(move);
+    else if (timer >= T.captureMax - 1e-6) resolveMove(vote.final());
   }
 
   // ---------------------------------------------------------------- tutorial (nothing here touches ctx.rng or the score)
@@ -214,7 +232,7 @@ export function createGame(ctx) {
     }
     if (tutorialStep < SIGN_STEPS) {
       const want = TUTORIAL_STEPS[tutorialStep].pose;
-      const ok = !!(hand && hand.present && hand.pose === want);
+      const ok = !!(hand && hand.present && sign === want);
       if (hold.update(d, ok) >= T.tutorialHold - 1e-6) completeStep();
       return;
     }
@@ -228,9 +246,7 @@ export function createGame(ctx) {
     if (timer >= T.tutorialDemoTime - 1e-6) enterIntro();
   }
 
-  function readMove(hand) {
-    ctx.sfx.play('go');
-    const move = readPlayerMove(hand, T);
+  function resolveMove(move) {
     if (!move) {
       phase = 'retry';
       timer = 0;
@@ -318,18 +334,26 @@ export function createGame(ctx) {
 
   // ---------------------------------------------------------------- visual state (cosmetic only)
 
-  function updateChips(d, hand) {
+  function updateChips(d) {
     let target = -1;
     let level = 0;
     if ((phase === 'reveal' || phase === 'over') && playerMove) {
       target = MOVES.indexOf(playerMove);
       level = 1;
-    } else if (hand && hand.present && MOVES.includes(hand.pose) && phase !== 'retry') {
-      target = MOVES.indexOf(hand.pose);
-      level = hand.poseHeld >= T.minPoseHeld ? 1 : 0.55;
+    } else if (sign && phase !== 'retry') {
+      target = MOVES.indexOf(sign);
+      level = signHeld >= T.minPoseHeld ? 1 : 0.55;
     }
     const k = d > 0 ? 1 - Math.exp(-d / T.chipTau) : 0;
     for (let i = 0; i < 3; i++) chipV[i] += ((i === target ? level : 0) - chipV[i]) * k;
+  }
+
+  // A held hand (dropout) keeps the last sign on screen; only a hand that is gone clears it.
+  function updateSign(d, hand) {
+    if (hand && hand.present && hand.held) return;
+    const next = readSign(hand);
+    if (next === sign) signHeld += d;
+    else { sign = next; signHeld = 0; }
   }
 
   const inDemo = () => phase === 'tutorial' && tutorialStep === DEMO_STEP;
@@ -342,8 +366,8 @@ export function createGame(ctx) {
 
   // Countdown beat pump: 0 outside a beat, a dip of bobAmp px and back inside it (also in the tutorial demo).
   function bobNow() {
-    if (phase !== 'countdown' && !inDemo()) return 0;
-    const u = (timer - tick * T.countdownTick) / T.beatLen;
+    if (phase !== 'countdown' && phase !== 'capture' && !inDemo()) return 0;
+    const u = (phase === 'capture' ? timer : timer - tick * T.countdownTick) / T.beatLen;
     if (u < 0 || u >= 1) return 0;
     return T.bobAmp * (u < 0.5 ? ease.inOutQuad(u * 2) : ease.inOutQuad(2 - u * 2));
   }
@@ -354,6 +378,9 @@ export function createGame(ctx) {
     if (phase === 'reveal') return timer - T.resolveDelay;
     return -1;
   }
+
+  // 0..1 build-up of the capture window (0 outside it).
+  const tension = () => (phase === 'capture' ? seg(timer, 0.15, T.captureTime) : 0);
 
   function moodNow() {
     if (phase === 'retry') return 'neutral';
@@ -397,6 +424,10 @@ export function createGame(ctx) {
       }
     } else if (phase === 'countdown' || inDemo()) {
       p.scale = lerp(0.85, 1, ease.outCubic(seg(timer, 0, 0.3)));
+    } else if (phase === 'capture') { // it holds its hand back, trembling harder and harder
+      const k = tension();
+      p.dx = Math.sin(vt * 70) * 7 * k;
+      p.scale = 1 + 0.12 * k;
     } else if (phase === 'retry') {
       p.alpha = 0.7;
     }
@@ -423,7 +454,9 @@ export function createGame(ctx) {
       scale = 0.8 + 0.2 * alpha;
     } else if (phase === 'countdown') {
       style = OUTLINE_STYLES.reading;
-      progress = clamp(timer / (T.countdownFrom * T.countdownTick), 0, 1);
+    } else if (phase === 'capture') {
+      style = OUTLINE_STYLES.reading;
+      progress = clamp(timer / T.captureTime, 0, 1);
     } else if (phase === 'tutorial') {
       const frac = tutorialFrac();
       style = frac > 0 || inDemo() ? OUTLINE_STYLES.reading : OUTLINE_STYLES.neutral;
@@ -445,8 +478,8 @@ export function createGame(ctx) {
       }
     }
 
-    const shownPose = frozen ? playerMove : (live ? last.pose : null);
-    if (shownPose === 'victory' && (frozen || (live && last.poseHeld >= T.minPoseHeld) || phase === 'countdown' || phase === 'tutorial')) highlight = HL_VICTORY;
+    const shownPose = frozen ? playerMove : (live ? sign : null);
+    if (shownPose === 'victory' && (frozen || signHeld >= T.minPoseHeld || phase === 'capture' || phase === 'tutorial')) highlight = HL_VICTORY;
 
     scene.playerGlow(g, P_CX, cy, scale, alpha * vis);
 
@@ -483,6 +516,19 @@ export function createGame(ctx) {
       }
     }
 
+    // the capture window: a ring closing in on the hand
+    if (phase === 'capture') {
+      const k = tension();
+      g.save();
+      g.globalAlpha = 0.25 + 0.6 * k;
+      g.strokeStyle = '#7fffd4';
+      g.lineWidth = 3 + 4 * k;
+      g.beginPath();
+      g.arc(P_CX, cy, lerp(260, 165, ease.outCubic(k)), 0, Math.PI * 2);
+      g.stroke();
+      g.restore();
+    }
+
     // capture pulse
     if (phase === 'reveal') {
       g.save();
@@ -492,7 +538,7 @@ export function createGame(ctx) {
     }
 
     // what the game reads, in words
-    const showName = frozen ? playerMove : (live && MOVES.includes(last.pose) ? last.pose : null);
+    const showName = frozen ? playerMove : (live ? sign : null);
     if (phase === 'tutorial' && vt - tutFlashAt < 0.8) {
       const k = ease.outBack(seg(vt - tutFlashAt, 0, 0.25));
       g.save();
@@ -515,7 +561,7 @@ export function createGame(ctx) {
       scene.txt(g, 'Mostre sua mão', P_CX, 164, 30, '#ffffff', 'center', true, '#02030f', 6);
       g.globalAlpha = 1;
     } else if (showName) {
-      const ready = last.poseHeld >= T.minPoseHeld;
+      const ready = signHeld >= T.minPoseHeld;
       scene.txt(g, MOVE_NAME[showName], P_CX, 164, 30, ready ? '#7fffd4' : '#bfeeff', 'center', true, '#02030f', 6);
     } else {
       scene.txt(g, '?', P_CX, 166, 36, '#ffbf3f', 'center', true, '#02030f', 6);
@@ -546,16 +592,22 @@ export function createGame(ctx) {
       const s = lerp(1.6, 1, ease.outBack(seg(age, 0, T.numberPop)));
       const al = 1 - seg(age, 0.4, 0.74);
       if (al > 0.001) {
-        const n = T.countdownFrom - tick;
-        const ci = clamp(T.countdownFrom - n, 0, 2);
+        const ci = clamp(tick, 0, 2);
         g.save();
         g.globalAlpha = al;
-        g.translate(CTR_X, CTR_Y + 40);
+        g.translate(CTR_X, CTR_Y + 30);
         g.scale(s, s);
-        scene.txt(g, String(n), 0, 0, 150, BEAT_COLORS[ci], 'center', true, '#0a0a40', 12);
-        scene.txt(g, BEAT_WORDS[ci] || '', 0, -130, 36, BEAT_COLORS[ci], 'center', true, '#0a0a40', 8);
+        scene.txt(g, BEAT_WORDS[ci], 0, 0, 96, BEAT_COLORS[ci], 'center', true, '#0a0a40', 12);
         g.restore();
       }
+    } else if (phase === 'capture') { // the PÔ stays up, swelling and shaking, until the hands are revealed
+      const k = tension();
+      const s = lerp(1.6, 1, ease.outBack(seg(timer, 0, T.numberPop))) * (1 + 0.15 * k);
+      g.save();
+      g.translate(CTR_X + Math.sin(vt * 83) * 4 * k, CTR_Y + 30 + Math.sin(vt * 97) * 4 * k);
+      g.scale(s, s);
+      scene.txt(g, BEAT_WORDS[2], 0, 0, 130, BEAT_COLORS[2], 'center', true, '#0a0a40', 12);
+      g.restore();
     } else if (phase === 'retry') {
       const k = ease.outBack(seg(timer, 0, 0.2));
       g.save();
@@ -600,8 +652,8 @@ export function createGame(ctx) {
     const bob = bobNow();
     scene.windowFrame(g, meta.title);
     scene.arena(g, vt);
-    if (phase === 'countdown' || inDemo()) {
-      const u = (timer - tick * T.countdownTick) / 0.25;
+    if (phase === 'countdown' || phase === 'capture' || inDemo()) {
+      const u = (phase === 'capture' ? timer : timer - tick * T.countdownTick) / 0.25;
       if (u >= 0 && u < 1) scene.beatFlash(g, 1 - u);
     }
     const tutSigns = phase === 'tutorial' && !inDemo(); // steps 0..2 give the computer's half to the lesson panel
@@ -613,12 +665,12 @@ export function createGame(ctx) {
     for (let i = 0; i < 3; i++) chipOut[i] = chipV[i];
     scene.chips(g, chipOut);
     drawBanners(g);
-    const live = phase === 'intro' || phase === 'countdown' || phase === 'retry' || phase === 'tutorial';
+    const live = phase === 'intro' || phase === 'countdown' || phase === 'capture' || phase === 'retry' || phase === 'tutorial';
     scene.statusBar(
       g,
       phase === 'tutorial' ? TUT_TEXT.status : `Rodada ${round}`,
       'Punho = Pedra · Mão aberta = Papel · V = Tesoura',
-      live ? `Detectando: ${detectedLabel(last)}` : '',
+      live ? `Detectando: ${detectedLabel(last, sign)}` : '',
     );
   }
 
@@ -654,7 +706,8 @@ export function createGame(ctx) {
       const d = dt > 0 ? dt : 0; // a hit-stop passes dt = 0: nothing may advance, nothing may divide by it
       vt += d;
       outline.update(d, hand);
-      updateChips(d, hand);
+      updateSign(d, hand);
+      updateChips(d);
       if (phase === 'over') {
         overTime += d;
         celebrate(d);
@@ -670,13 +723,16 @@ export function createGame(ctx) {
       } else if (phase === 'intro') {
         if (timer >= T.introTime) enterCountdown();
       } else if (phase === 'countdown') {
-        const idx = Math.min(T.countdownFrom - 1, Math.floor(timer / T.countdownTick));
-        if (idx !== tick) {
+        const idx = Math.floor(timer / T.countdownTick);
+        if (idx >= T.countdownFrom - 1) {
+          enterCapture();
+        } else if (idx !== tick) {
           tick = idx;
           ctx.sfx.play('countdown');
           beatFx();
         }
-        if (timer >= T.countdownFrom * T.countdownTick) readMove(hand);
+      } else if (phase === 'capture') {
+        stepCapture(d, hand);
       } else if (phase === 'retry') {
         if (timer >= T.retryTime) enterCountdown();
       } else if (phase === 'reveal') {
@@ -709,6 +765,9 @@ export function createGame(ctx) {
       const layer = ctx.ghost && ctx.ghost.layer;
       if (layer) layer.setMode('auto');
     },
+
+    // Read by the shell: the last capture failed, so it can show the player what the camera sees.
+    get captureFailed() { return phase === 'retry'; },
 
     get state() {
       return { phase, round, playerScore, cpuScore, playerMove, cpuMove, lastResult, winner, tutorialStep };

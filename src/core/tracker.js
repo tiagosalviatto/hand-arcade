@@ -76,7 +76,8 @@ export const DEFAULT_ASPECT = 4 / 3;
 // landmarks: 21 x {x,y,z} in un-mirrored image coords. Returns a RawHand.
 // `landmarks` on the result: the 21 points mapped like x/y (mirrored, boxMargin stretched) but
 // neither clamped nor smoothed, so the outline keeps its true shape near the frame edges.
-export function reduceLandmarks(landmarks, gestureName, handedness) {
+// `world` (optional): MediaPipe's 21 x {x,y,z} in metres around the hand centre, passed through untouched.
+export function reduceLandmarks(landmarks, gestureName, handedness, world) {
   let sx = 0;
   let sy = 0;
   for (const i of PALM_POINTS) {
@@ -96,7 +97,9 @@ export function reduceLandmarks(landmarks, gestureName, handedness) {
   for (let i = 0; i < landmarks.length; i++) {
     mapped[i] = { x: ((1 - landmarks[i].x) - m) / span, y: (landmarks[i].y - m) / span };
   }
-  return { x, y, pinchDist, gesture: gestureName ?? 'None', handedness: handedness || '', landmarks: mapped };
+  const raw = { x, y, pinchDist, gesture: gestureName ?? 'None', handedness: handedness || '', landmarks: mapped };
+  if (world) raw.world = world;
+  return raw;
 }
 
 // ---- One Euro filter ----
@@ -135,6 +138,7 @@ function newSlot(id) {
     point: { active: false, x: 0.5, y: 0.5, vx: 0, vy: 0, speed: 0 },
     pointSeenT: -Infinity, ext: [false, false, false, false],
     landmarks: null, // latest mapped landmarks (kept while held); null when the source has none
+    world: null,     // latest 3D landmarks, same rules
     seen: false,
     handedness: '',
     fx: newFilter(), fy: newFilter(),
@@ -234,6 +238,7 @@ function observe(s, t, raw, P, aspect) {
   s.seen = true;
   s.lastSeenT = t;
   s.landmarks = Array.isArray(raw.landmarks) && raw.landmarks.length >= 21 ? raw.landmarks : null;
+  s.world = Array.isArray(raw.world) && raw.world.length >= 21 ? raw.world : null;
   if (raw.handedness) s.handedness = raw.handedness;
   observePoint(s, t, raw, P, aspect, fresh, gap);
 
@@ -382,6 +387,7 @@ export function createTracker(opts) {
         held: v.held,
         aspect,
         landmarks: v.landmarks,
+        world: primary.world,
         point: v.point,
         hands,
       };

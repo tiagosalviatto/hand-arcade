@@ -15,7 +15,7 @@ export function emptyHand() {
     vx: 0, vy: 0, speed: 0,
     pinch: false, pinchStart: false, pinchEnd: false, pinchDist: 1,
     pose: 'none', poseHeld: 0,
-    held: false, aspect: 4 / 3, landmarks: null,
+    held: false, aspect: 4 / 3, landmarks: null, world: null,
     point: { active: false, x: 0.5, y: 0.5, vx: 0, vy: 0, speed: 0 },
     hands: [],
   };

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as kit from '../src/ui/kit.js';
-import { meta, TUNING, createGame, judge, readPlayerMove, MOVES } from '../src/games/rps.js';
+import { meta, TUNING, createGame, judge, MOVES } from '../src/games/rps.js';
 import { fakeCtx, fakeG, fixedRng, run, runUntil, makeHand, emptyHand } from './helpers.mjs';
 
 TUNING.endGuard = 0; // the end-screen guard is covered by tests/review.test.mjs
@@ -52,12 +52,47 @@ test('judge covers all 9 combinations', () => {
   for (const p of MOVES) for (const c of MOVES) assert.equal(judge(p, c), expected[`${p},${c}`], `${p} vs ${c}`);
 });
 
-test('readPlayerMove rules', () => {
-  assert.equal(readPlayerMove(showing('fist', 0.15)), 'fist');
-  assert.equal(readPlayerMove(showing('fist', 0.1)), null);
-  assert.equal(readPlayerMove(showing('thumb_up', 2)), null);
-  assert.equal(readPlayerMove(showing('none', 2)), null);
-  assert.equal(readPlayerMove(emptyHand()), null);
+// Plays a capture window: `at(t)` gives the hand t seconds after the PÔ. Returns [state, seconds it took].
+function capture(at) {
+  const { game } = setup(['fist']);
+  reach(game, 'capture', showing('fist'));
+  const took = runUntil(game, (s) => s.phase !== 'capture', at, 5);
+  return [game.state, took];
+}
+
+test('capture: a hand that stays closed until the PÔ and only then opens is read as the new sign', () => {
+  for (const late of [0.1, 0.3, 0.5, 0.65]) {
+    for (const move of ['palm', 'victory']) {
+      const [s, took] = capture((t) => showing(t < late ? 'fist' : move));
+      assert.equal(s.playerMove, move, `${move} ${late} s after the PÔ`);
+      assert.ok(took <= TUNING.captureTime + 0.03, `no extra wait (${took})`);
+    }
+  }
+});
+
+test('capture: the window stretches for a hand that is still opening, and never past captureMax', () => {
+  const [s, took] = capture((t) => showing(t < 0.85 ? 'fist' : 'palm'));
+  assert.equal(s.playerMove, 'palm');
+  assert.ok(took > TUNING.captureTime && took < TUNING.captureMax);
+  const [r, all] = capture(() => showing('none'));
+  assert.equal(r.phase, 'retry');
+  assert.ok(Math.abs(all - TUNING.captureMax) < 0.04);
+});
+
+test('capture: passing through another sign, a flicker or a dropout does not change the result', () => {
+  assert.equal(capture((t) => showing(t < 0.3 ? 'fist' : t < 0.4 ? 'victory' : 'palm'))[0].playerMove, 'palm');
+  assert.equal(capture((t) => showing(t > 0.6 && t < 0.64 ? 'palm' : 'victory'))[0].playerMove, 'victory');
+  // the hand blurs or leaves right after showing the sign: what was seen still counts
+  assert.equal(capture((t) => (t < 0.6 ? showing('victory') : { ...showing('victory'), held: true }))[0].playerMove, 'victory');
+});
+
+test('capture: a fist held all along is a rock, and captureFailed is on only during the retry', () => {
+  assert.equal(capture(() => showing('fist'))[0].playerMove, 'fist');
+  const { game } = setup();
+  reach(game, 'capture');
+  assert.equal(game.captureFailed, false);
+  reach(game, 'retry');
+  assert.equal(game.captureFailed, true);
 });
 
 test('initial state and phase timings', () => {
@@ -72,12 +107,12 @@ test('initial state and phase timings', () => {
   assert.equal(game.state.phase, 'countdown');
 });
 
-test('countdown plays 3 countdown sounds then go, and the reveal sound', () => {
+test('JO and KEN play countdown, PÔ plays go, then the reveal sound', () => {
   const { ctx, game } = setup(['fist']);
   const hand = showing('palm');
   reach(game, 'reveal', hand);
   const seq = ctx.log.sfx;
-  assert.deepEqual(seq, ['countdown', 'countdown', 'countdown', 'go', 'win']);
+  assert.deepEqual(seq, ['countdown', 'countdown', 'go', 'win']);
   assert.equal(game.state.lastResult, 'win');
   assert.equal(game.state.playerMove, 'palm');
   assert.equal(game.state.cpuMove, 'fist');
@@ -126,7 +161,7 @@ test('unreadable pose goes to retry without touching score, round or rng', () =>
   const base = fixedRng([CPU.fist]);
   const ctx = fakeCtx({ kit, rng: () => { rngCalls += 1; return base(); } });
   const game = newGame(ctx);
-  for (const bad of [emptyHand(), showing('thumb_up'), showing('fist', 0.05), showing('none')]) {
+  for (const bad of [emptyHand(), showing('thumb_up'), showing('none')]) {
     reach(game, 'retry', bad);
     const s = game.state;
     assert.equal(s.round, 1);
@@ -197,6 +232,7 @@ test('draw runs in every phase and state is serializable', () => {
   game.draw(g); // intro
   assert.equal(game.state.phase, 'intro');
   reach(game, 'countdown', hand); game.draw(g);
+  reach(game, 'capture', hand); game.draw(g);
   reach(game, 'reveal', hand); game.draw(g);
   reach(game, 'over', hand); game.draw(g);
   const ctx2 = fakeCtx({ kit });
@@ -242,8 +278,8 @@ test('draw never throws in any phase, with and without landmarks, with fake and 
   const hands = [emptyHand(), showing('thumb_up'), showing('palm'), withLandmarks('fist'), withLandmarks('victory'), withLandmarks('palm', { held: true })];
   for (const ghost of [null, realGhost()]) {
     for (const hand of hands) {
-      const readable = hand.present && MOVES.includes(hand.pose);
-      const phases = readable ? ['intro', 'countdown', 'reveal', 'over'] : ['intro', 'countdown', 'retry'];
+      const readable = hand.present && !hand.held && MOVES.includes(hand.pose); // held: a dropout, never observed
+      const phases = readable ? ['intro', 'countdown', 'capture', 'reveal', 'over'] : ['intro', 'countdown', 'capture', 'retry'];
       const loser = { fist: CPU.victory, palm: CPU.fist, victory: CPU.palm }[hand.pose] ?? CPU.fist; // a computer move the hand beats
       const ctx = fakeCtx({ kit, rng: fixedRng([loser]) });
       if (ghost) ctx.ghost = ghost;

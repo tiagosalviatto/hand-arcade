@@ -16,6 +16,7 @@ import { createFx } from './fx/fx.js';
 import { createGhostLayer, drawHandGhost, poseHand, placeHand } from './ui/ghost.js';
 import { createTrackingMonitor } from './ui/tracking.js';
 import { createCameraPreview } from './ui/preview.js';
+import { createDiagnosis } from './ui/diagnosis.js';
 
 const W = 1280;
 const H = 720;
@@ -99,6 +100,8 @@ function boot() {
   const cursor = createCursor({ fx });
   // Camera window (mirrored image + hand skeleton). It stays clear of the desktop icons.
   const preview = createCameraPreview({ W, H, kit, avoid: iconRects(GAMES.length) });
+  // What is going wrong with the camera, the hand or the online room: the camera window opens by itself to show it.
+  const diagnosis = createDiagnosis();
   const ghostApi = { draw: drawHandGhost, poseHand, placeHand, layer: ghost };
   // Online play (Duelo Online): one realtime client for the page; a game that needs it opens and closes rooms.
   let net = null;
@@ -123,6 +126,7 @@ function boot() {
     inputKind = kind;
     startError = null;
     monitor.reset();
+    diagnosis.reset();
     source = kind === 'mouse' ? createMouseSource(canvas) : createCameraSource();
     preview.setInput(kind === 'mouse' ? 'mouse' : 'camera');
     input = createHandInput(source);
@@ -399,13 +403,24 @@ function boot() {
       hot = hotClose;
     }
 
-    // Camera window: over the world, under the hand outline and the cursor, outside the shake transform.
+    const paintPause = paused && !!lifecycle.current();
+    if (paintPause) drawPauseDim();
+
+    // Camera window: over the world and the pause dim, under the hand outline and the cursor, outside the shake transform.
+    const open = lifecycle.current();
+    preview.setAlert(diagnosis.update(dt, {
+      camera: inputKind === 'camera' && status === 'ready',
+      frames: input.frames(),
+      tr,
+      hand,
+      inGame: !!open,
+      captureFailed: !!(open && open.game.captureFailed),
+      net,
+    }));
     preview.setMode(lifecycle.current() ? 'game' : desktop.opening() ? 'opening' : 'desktop');
     preview.update(dt, hand);
     preview.draw(g, hand, cameraVideo());
 
-    const paintPause = paused && !!lifecycle.current();
-    if (paintPause) drawPauseDim();
     ghost.draw(g, hand, { state: trackingStyle(tr.state) });
     if (paintPause) drawPauseTarget(t, tr);
 

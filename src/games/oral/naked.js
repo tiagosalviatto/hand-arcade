@@ -166,7 +166,10 @@ export function createNakedView(ctx, { TUNING, TIERS, START_BTN }) {
         const top = Math.max(0, ...info.log.map((e) => e.nivel));
         kit.endScreen(g, ctx, hand || { present: false }, {
           title: 'Reunião encerrada',
-          lines: [`Pontos: ${info.score}`, `Acertos: ${info.right} de ${info.total}`, `Nível ${top}`],
+          lines: info.report
+            ? [`Nota ${info.report.grade.toFixed(1)} · ${info.score} pontos`, `De primeira: ${info.report.clean} de ${info.report.total} · nível ${top}`,
+              `${info.report.right} de ${info.report.goal} até o máximo · joinha: de novo`]
+            : [`Pontos: ${info.score}`],
         });
         drawReport(g, info);
       }

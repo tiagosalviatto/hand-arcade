@@ -27,7 +27,11 @@ export const TUNING = {
   rightTime: 0.8,         // feedback after a right answer
   wrongTime: 1.7,         // feedback after a timeout (shows the right answer)
   missTimePenalty: 0,     // seconds taken off the timer by each wrong number (0 = only the light warning)
-  endGuard: 0.5,          // seconds before the end-screen buttons accept a pinch
+  endGuard: 0.5,          // seconds before the end screen accepts a pinch or a thumbs-up
+  againHold: 0.7,         // thumbs-up held this long on the end screen plays again
+  // ---- grade (0..10) on the end screen: how far you came plus how clean the answers were
+  gradeProgress: 7,       // points for right answers on the way to full difficulty (see fullAt)
+  gradePrecision: 3,      // points for the share of questions answered right at the first number
   // ---- score
   basePoints: 100,
   speedPoints: 100,       // times the fraction of the timer left
@@ -40,6 +44,27 @@ export const START_BTN = { x: 490, y: 560, w: 300, h: 72 };
 
 export function timeLimitFor(n, question, T = TUNING) {
   return Math.max(T.minTime, T.startTime * Math.pow(T.timeDecay, n)) + ((question && question.extra) || 0);
+}
+
+// How many right answers it takes to see everything the game has today: the last tier unlocked AND the timer
+// down to its floor. Past that the questions only repeat at the same difficulty.
+export function fullAt(T = TUNING) {
+  const lastTier = T.tierEvery * (TIERS.length - 1);
+  const floor = T.timeDecay < 1 && T.minTime < T.startTime ? Math.ceil(Math.log(T.minTime / T.startTime) / Math.log(T.timeDecay)) : 0;
+  return Math.max(lastTier, floor) + 1;
+}
+
+// The end-of-meeting report. Pure: `log` is the per-question record the game keeps.
+export function reportFor(log, score, bestStreak, T = TUNING) {
+  const total = log.length;
+  const right = log.filter((e) => e.resultado === 'right').length;
+  const clean = log.filter((e) => e.resultado === 'right' && !e.erros).length;
+  const goal = fullAt(T);
+  const progress = Math.min(1, right / goal);
+  const precision = total > 0 ? clean / total : 0;
+  const grade = Math.round((T.gradeProgress * progress + T.gradePrecision * precision) * 10) / 10;
+  const tier = log.reduce((m, e) => Math.max(m, e.nivel), 0);      // highest tier seen, 1-based (0 = none)
+  return { score, right, clean, total, bestStreak, goal, progress, precision, grade, tier, tiers: TIERS.length, beyond: Math.max(0, right - goal) };
 }
 
 // Test-run options from the address bar: ?nivel=12 starts at question 12, ?vidas=99 changes the lives.
@@ -83,6 +108,8 @@ export function createGame(ctx) {
   let feedback = null;        // { result: 'right'|'wrong'|'timeout', given, answer, points }
   let feedbackT = 0;
   let overT = 0;
+  let againT = 0;
+  let report = null;
   let read = readInput(null);
   let lastHand = null;
   let log = [];
@@ -139,7 +166,9 @@ export function createGame(ctx) {
   function finish() {
     phase = 'over';
     overT = 0;
-    emit('over', { score, right, total: log.length, bestStreak });
+    againT = 0;
+    report = reportFor(log, score, bestStreak);
+    emit('over', report);
     if (typeof window !== 'undefined') {
       window.__oralLog = log;
       if (typeof console !== 'undefined' && console.table) console.table(log);
@@ -194,6 +223,8 @@ export function createGame(ctx) {
       candidate = null;
       introT = 0;
       feedback = null;
+      report = null;
+      againT = 0;
       log = [];
       keys.number = null;
       keys.confirm = false;
@@ -240,7 +271,9 @@ export function createGame(ctx) {
         overT += dt;
         if (overT >= TUNING.endGuard) {
           const action = ctx.kit.endScreenAction(ctx, hand);
-          if (action === 'again') { game.start(); return; }
+          // a held thumbs-up (or Enter) plays again; the pinch buttons still work
+          againT = read.kind === 'joinha' ? againT + dt : 0;
+          if (action === 'again' || againT >= TUNING.againHold || keys.confirm) { game.start(); return; }
           if (action === 'exit') { ctx.exit(); return; }
         }
       }
@@ -264,6 +297,7 @@ export function createGame(ctx) {
         holdValue: stableVal, holdFrac: stableVal === null ? 0 : Math.min(1, stableT / need),
         wrongNote: phase === 'ask' && candidate !== null,
         introFrac: Math.min(1, introT / TUNING.introHold),
+        report, againFrac: Math.min(1, againT / TUNING.againHold),
         feedback, log, topTier: Math.min(TIERS.length - 1, Math.floor(n / TUNING.tierEvery)),
       };
     },

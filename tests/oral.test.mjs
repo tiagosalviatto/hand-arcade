@@ -1,7 +1,7 @@
 // Chamada Oral: finger reading, question bank and the ask -> number -> thumbs-up loop.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGame, meta, TUNING, timeLimitFor } from '../src/games/oral.js';
+import { createGame, meta, TUNING, timeLimitFor, fullAt, reportFor } from '../src/games/oral.js';
 import { readInput, readHand } from '../src/games/oral/fingers.js';
 import { makeQuestion, tierFor, TIERS } from '../src/games/oral/questions.js';
 import { poseHand } from '../src/ui/ghost.js';
@@ -232,4 +232,37 @@ test('the oral files never read the clock or Math.random', () => {
     const src = readFileSync(new URL(`../src/games/${f}`, import.meta.url), 'utf8');
     assert.ok(!/Math\.random|Date\.now|performance\.now/.test(src), f);
   }
+});
+
+test('report: full difficulty is the last tier plus the timer floor; the grade goes from 0 to 10', () => {
+  const goal = fullAt();
+  assert.ok(goal > TUNING.tierEvery * (TIERS.length - 1));
+  assert.equal(timeLimitFor(goal - 1), TUNING.minTime);
+  assert.ok(timeLimitFor(goal - 2) > TUNING.minTime || goal - 1 === TUNING.tierEvery * (TIERS.length - 1));
+  const row = (resultado, erros = 0, nivel = 1) => ({ resultado, erros, nivel });
+  assert.equal(reportFor([], 0, 0).grade, 0);
+  const perfect = reportFor(Array.from({ length: goal + 3 }, () => row('right', 0, 7)), 9999, goal + 3);
+  assert.equal(perfect.grade, 10);
+  assert.equal(perfect.beyond, 3);
+  assert.equal(perfect.tier, 7);
+  const half = reportFor([...Array.from({ length: goal / 2 }, () => row('right', 1, 3)), row('timeout'), row('timeout'), row('timeout')], 500, 2);
+  assert.equal(half.clean, 0);
+  assert.equal(half.grade, Math.round(TUNING.gradeProgress * half.progress * 10) / 10);
+  assert.ok(half.grade > 0 && half.grade < 5);
+});
+
+test('end screen: a held thumbs-up plays again', () => {
+  const { game } = begin(2);
+  for (let i = 0; i < TUNING.lives; i++) { run(game, game.state.timeLimit + 0.1, emptyHand()); run(game, TUNING.wrongTime + 0.1, emptyHand()); }
+  assert.equal(game.state.phase, 'over');
+  assert.equal(game.info.report.total, TUNING.lives);
+  game.draw(fakeG());
+  run(game, TUNING.endGuard + 0.1, emptyHand());
+  run(game, TUNING.againHold - 0.2, lmHand('thumb_up'));
+  assert.equal(game.state.phase, 'over');
+  game.draw(fakeG());
+  run(game, 0.3, lmHand('thumb_up'));
+  assert.equal(game.state.phase, 'intro');
+  assert.equal(game.state.lives, TUNING.lives);
+  game.stop();
 });

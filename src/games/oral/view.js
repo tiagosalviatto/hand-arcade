@@ -294,6 +294,7 @@ export function createView(ctx, { TUNING, TIERS, START_BTN }) {
   let correction = null;    // { answer, t }
   let lastLives = 0;
   let sparkT = 0;
+  let overT = 0;            // seconds on the end screen
 
   function speak(text, life = 1.6, loud = false) { bubble = { text, t: 0, life, loud }; }
 
@@ -705,6 +706,129 @@ export function createView(ctx, { TUNING, TIERS, START_BTN }) {
     label(g, text, PAD.x, PAD.y + PAD.r + 27, 17, armed ? '#ffffff' : '#c9b79a');
   }
 
+  // ---- end of the meeting: the performance review
+  function gradeWord(grade) {
+    return grade >= 9 ? 'Promovido!' : grade >= 7 ? 'Acima da média' : grade >= 5 ? 'Na média' : grade >= 3 ? 'Em observação' : 'Passe no RH';
+  }
+
+  function drawReport(g, info, hand) {
+    const r = info.report || { score: info.score || 0, right: 0, clean: 0, total: 0, bestStreak: 0, goal: 1, progress: 0, precision: 0, grade: 0, tier: 0, tiers: TIERS.length, beyond: 0 };
+    const EB = kit.END_BUTTONS || { again: { x: 400, y: 424, w: 220, h: 72 }, exit: { x: 660, y: 424, w: 220, h: 72 } };
+    const a = clamp01(overT / 0.25);
+    g.fillStyle = `rgba(8,16,20,${0.62 * a})`;
+    g.fillRect(0, 0, W, H);
+    // the sheet drops in
+    const cx = 640; const top = 30; const cw = 700; const ch = 372;
+    const drop = (1 - easeOutBack(clamp01(overT / 0.35))) * -420;
+    g.save();
+    g.translate(cx, top + drop);
+    g.rotate(-0.012);
+    g.fillStyle = 'rgba(0,0,0,0.4)';
+    g.fillRect(-cw / 2 + 10, 12, cw, ch);
+    g.fillStyle = OUT;
+    g.fillRect(-cw / 2 - 4, -4, cw + 8, ch + 8);
+    const paper = g.createLinearGradient(0, 0, 0, ch);
+    paper.addColorStop(0, '#fffdf2');
+    paper.addColorStop(1, '#f1ecd8');
+    g.fillStyle = paper;
+    g.fillRect(-cw / 2, 0, cw, ch);
+    // letterhead
+    g.fillStyle = '#2b3650';
+    g.fillRect(-cw / 2, 0, cw, 46);
+    label(g, 'AVALIAÇÃO DE DESEMPENHO', -cw / 2 + 22, 24, 20, '#ffffff', { align: 'left', font: MONO });
+    label(g, 'CONFIDENCIAL', cw / 2 - 22, 24, 13, '#f2c230', { align: 'right', font: MONO });
+    // ---- left: the grade, circled in red marker
+    const k = clamp01((overT - 0.35) / 0.7);
+    const shownGrade = (r.grade * easeOutCubic(k)).toFixed(1).replace('.', ',');
+    label(g, 'NOTA', -cw / 2 + 130, 78, 15, '#6b6654', { font: MONO });
+    label(g, shownGrade, -cw / 2 + 130, 160, 104, INK_RED, { font: HANDWRITING });
+    const ck = clamp01((overT - 1.05) / 0.35);
+    if (ck > 0) {
+      g.strokeStyle = INK_RED; g.lineWidth = 6; g.lineCap = 'round';
+      g.beginPath();
+      g.ellipse(-cw / 2 + 130, 158, 108, 68, -0.06, -0.5, -0.5 + Math.PI * 2 * 1.05 * easeOutCubic(ck));
+      g.stroke();
+      g.save();
+      g.translate(-cw / 2 + 130, 258);
+      g.rotate(-0.05);
+      g.globalAlpha = ck;
+      label(g, gradeWord(r.grade), 0, 0, 28, INK_RED, { font: HANDWRITING });
+      g.restore();
+    }
+    label(g, 'de 10', -cw / 2 + 130, 300, 14, '#6b6654', { font: MONO });
+    // ---- right: the numbers
+    const lx = -cw / 2 + 280; const rx = cw / 2 - 28;
+    const rows = [
+      ['PONTOS', String(r.score).padStart(6, '0')],
+      ['DE PRIMEIRA', `${r.clean} de ${r.total}`],
+      ['MELHOR SEQUÊNCIA', `×${r.bestStreak}`],
+    ];
+    rows.forEach((row, i) => {
+      const y = 82 + i * 34;
+      label(g, row[0], lx, y, 15, '#6b6654', { align: 'left', font: MONO });
+      label(g, row[1], rx, y, 24, '#1c1c24', { align: 'right', font: MONO });
+      g.fillStyle = 'rgba(0,0,0,0.12)';
+      g.fillRect(lx, y + 15, rx - lx, 1);
+    });
+    // how far you came: one cell per tier, then the road to full difficulty
+    label(g, 'ATÉ ONDE VOCÊ CHEGOU', lx, 196, 15, '#6b6654', { align: 'left', font: MONO });
+    const n = r.tiers || TIERS.length;
+    const gap = 6;
+    const cellW = (rx - lx - gap * (n - 1)) / n;
+    for (let i = 0; i < n; i++) {
+      const x = lx + i * (cellW + gap);
+      const reached = i < r.tier;
+      const pop = reached ? easeOutBack(clamp01((overT - 0.5 - i * 0.09) / 0.2)) : 1;
+      g.fillStyle = OUT; g.fillRect(x, 212, cellW, 40);
+      g.fillStyle = '#d9d3bd'; g.fillRect(x + 3, 215, cellW - 6, 34);
+      if (reached && pop > 0) {
+        g.fillStyle = i === r.tier - 1 ? '#f2c230' : '#2fbf68';
+        const h = 34 * Math.min(1, pop);
+        g.fillRect(x + 3, 215 + 34 - h, cellW - 6, h);
+      }
+      label(g, String(i + 1), x + cellW / 2, 233, 20, reached ? '#1c1c24' : '#9a947e', { font: MONO });
+    }
+    label(g, r.tier > 0 ? `Nível ${r.tier} de ${n}: ${TIERS[Math.min(n, r.tier) - 1].name}` : 'Nenhum nível concluído', lx, 268, 14, '#1c1c24', { align: 'left', bold: false });
+    const pk = r.progress * easeOutCubic(clamp01((overT - 0.5) / 0.8));
+    g.fillStyle = OUT; g.fillRect(lx, 286, rx - lx, 22);
+    g.fillStyle = '#d9d3bd'; g.fillRect(lx + 3, 289, rx - lx - 6, 16);
+    g.fillStyle = r.progress >= 1 ? '#f2c230' : '#3857b8';
+    g.fillRect(lx + 3, 289, (rx - lx - 6) * pk, 16);
+    const road = r.progress >= 1 ? `Dificuldade máxima alcançada${r.beyond > 0 ? ` (+${r.beyond})` : ''}` : `${r.right} de ${r.goal} acertos até a dificuldade máxima`;
+    label(g, road, lx, 324, 14, '#1c1c24', { align: 'left', bold: false });
+    // signature
+    const verdict = r.grade >= 9 ? '…Promovido.' : r.grade >= 7 ? 'Nada mal. Não se acostume.' : r.grade >= 5 ? 'Na média. Como sempre.' : r.grade >= 3 ? 'Estou de olho em você.' : 'Passe no RH.';
+    label(g, `"${verdict}"`, -cw / 2 + 24, ch - 22, 19, INK, { align: 'left', font: HANDWRITING });
+    label(g, 'O Chefe', rx, ch - 22, 19, INK, { align: 'right', font: HANDWRITING });
+    g.restore();
+
+    // ---- buttons: thumbs-up to try again (a pinch works too), pinch to leave
+    const b = EB.again;
+    const hotAgain = !!hand && kit.hit(hand, b.x, b.y, b.w, b.h);
+    const pulse = 1 + 0.025 * Math.sin(t * 5);
+    g.save();
+    g.translate(b.x + b.w / 2, b.y + b.h / 2);
+    g.scale(pulse, pulse);
+    rr(g, -b.w / 2 - 4, -b.h / 2 - 4, b.w + 8, b.h + 8, 16); g.fillStyle = OUT; g.fill();
+    rr(g, -b.w / 2, -b.h / 2, b.w, b.h, 12); g.fillStyle = hotAgain ? '#3ad07a' : '#1f7a43'; g.fill();
+    if (info.againFrac > 0.01) {
+      g.save();
+      rr(g, -b.w / 2, -b.h / 2, b.w, b.h, 12); g.clip();
+      g.fillStyle = '#6ee39a';
+      g.fillRect(-b.w / 2, -b.h / 2, b.w * info.againFrac, b.h);
+      g.restore();
+    }
+    g.fillStyle = 'rgba(255,255,255,0.18)';
+    g.fillRect(-b.w / 2 + 8, -b.h / 2 + 5, b.w - 16, 8);
+    label(g, 'DE NOVO', 28, -8, 22, '#ffffff');
+    label(g, 'faça um joinha', 28, 16, 13, '#d6f5e1', { bold: false });
+    g.restore();
+    const pts = ctx.ghost.placeHand(ctx.ghost.poseHand('thumb_up', t), b.x + 42, b.y + b.h / 2 - 2, 64, {});
+    ctx.ghost.draw(g, pts, { color: '#ffffff', glow: false });
+    const e = EB.exit;
+    kit.button(g, e.x, e.y, e.w, e.h, 'Sair', { hot: !!hand && kit.hit(hand, e.x, e.y, e.w, e.h) });
+  }
+
   // Right of the note: what to do, in one line (the thumbs-up pad only exists on the intro screen).
   function drawHint(g, info) {
     if (info.phase !== 'ask') return;
@@ -842,7 +966,11 @@ export function createView(ctx, { TUNING, TIERS, START_BTN }) {
         ringT = 1.1;
         fx.flash('#ff2a1a', 0.28, 0.22);
         speak(say(SAY.timeout), 1.5, true);
-      } else if (type === 'over') sfx.play('gameover');
+      } else if (type === 'over') {
+        overT = 0;
+        sfx.play('paper');
+        sfx.play(d.grade >= 7 ? 'fanfare' : 'gameover');
+      }
     },
 
     update(dt, info, hand) {
@@ -900,6 +1028,11 @@ export function createView(ctx, { TUNING, TIERS, START_BTN }) {
           speak(say(SAY.hurry), 1.2);
         }
       }
+      if (info.phase === 'over') {
+        const before = overT;
+        overT += dt;
+        if (before < 1.05 && overT >= 1.05) { ctx.sfx.play('stamp'); ctx.fx.shake(0.15); }
+      }
       steerBoss(dt, info || {}, hand);
     },
 
@@ -929,13 +1062,7 @@ export function createView(ctx, { TUNING, TIERS, START_BTN }) {
       }
       if (info.phase === 'intro') drawPad(g, info);
       drawBubble(g);
-      if (info.phase === 'over') {
-        const verdict = info.score >= 6000 ? '"…Promovido."' : info.score >= 3000 ? '"Nada mal. Não se acostume."' : info.score >= 1000 ? '"Na média. Como sempre."' : '"Passe no RH."';
-        kit.endScreen(g, ctx, hand || { present: false }, {
-          title: 'Reunião encerrada',
-          lines: [verdict, `Pontos: ${info.score}`, `Acertos: ${info.right} de ${info.total}`],
-        });
-      }
+      if (info.phase === 'over') drawReport(g, info, hand);
     },
   };
 }

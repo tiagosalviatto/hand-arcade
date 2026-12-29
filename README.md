@@ -109,7 +109,7 @@ Conta de cabeça contra o relógio: o chefe escreve no quadro e você responde d
 
 ![Office Quizz: a pergunta no telão, os dois jogadores nas bancadas e o apresentador apontando para quem apertou o botão](docs/img/quiz.png)
 
-Programa de auditório para **duas pessoas na mesma câmera**, lado a lado, cada uma com uma mão. As duas esperam de mão fechada; a pergunta e as quatro opções aparecem juntas e o botão já está valendo.
+Programa de auditório para **duas pessoas na mesma câmera**, lado a lado, cada uma com uma mão. As duas esperam de mão fechada: a pergunta aparece sozinha, depois as quatro opções, e só então o botão vale. Abrir antes queima a largada e trava o seu botão por 1,5 s.
 
 | Sinal | Mão | O que faz |
 |---|---|---|
@@ -118,6 +118,7 @@ Programa de auditório para **duas pessoas na mesma câmera**, lado a lado, cada
 | Responder | 1 a 4 dedos | Segure por 0,6 s para travar a opção. |
 | Usar as cartas | joinha | Na sua vez de responder, uma vez por partida: tira duas opções erradas e devolve 3 s. |
 | Revanche | joinha | Na tela final, de qualquer um dos dois. |
+| Sair do jogo | polegar para baixo | Segure por 1,6 s, em qualquer tela, qualquer um dos dois. |
 
 As perguntas são de conhecimentos gerais: filmes, séries, desenhos, música, esportes, games, comida, bichos, ditados, história, Brasil e mundo. O banco tem mais de 230 e nunca repete o assunto em seguida.
 

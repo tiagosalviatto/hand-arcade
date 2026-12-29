@@ -34,7 +34,10 @@ const SAY = {
   intro: ['Bem-vindos ao Office Quizz!'],
   test: ['Botão funcionando!', 'Que reflexo!'],
   ready: ['Mãos fechadas…', 'Dedo no botão!', 'Concentração…', 'Atenção…'],
+  read: ['Preste atenção!', 'Ouça a pergunta…', 'Olha essa…', 'Lendo com calma…'],
   ask: ['Valendo!', 'Quem sabe, abre!', 'Valendo!'],
+  burn: ['Queimou, jogador 1!', 'Queimou, jogador 2!'],
+  leaving: ['Já vai embora?', 'Não desiste, não!'],
   buzz: ['Jogador 1, diga!', 'Jogador 2, diga!'],
   lock: ['Está certo disso?', 'Será?', 'Vamos ver…', 'E a resposta está…'],
   right: ['Certa resposta!', 'Na mosca!', 'Exato!', 'Que cabeça!'],
@@ -240,6 +243,7 @@ export function createView(ctx, { TUNING, START_BTN }) {
   let t = 0;
   let bubble = null;
   let qT = 99;                        // seconds since the question went up
+  let optT = 99;                      // ... and since its options did
   let tickT = 0;
   let tickFlip = false;
   let rollT = 0;
@@ -350,13 +354,18 @@ export function createView(ctx, { TUNING, START_BTN }) {
 
   // An example hand (not a player's): the outline is costly to composite, so each pose and colour is drawn once.
   const signs = new Map();
-  function drawSign(g, pose, x, y, size, color) {
+  function drawSign(g, pose, x, y, size, color, flip = false) {
     const key = `${pose}|${size}|${color}`;
     const box = Math.ceil(size * 1.5);
     const paint = (c, cx, cy) => ctx.ghost.draw(c, ctx.ghost.placeHand(ctx.ghost.poseHand(pose, 0), cx, cy, size, {}), { color, glow: false });
     if (!signs.has(key)) signs.set(key, makeLayer(box, box, (c) => paint(c, box / 2, box / 2)));
     const im = signs.get(key);
-    if (im) g.drawImage(im, x - box / 2, y - box / 2); else paint(g, x, y);
+    if (!im) { paint(g, x, y); return; }
+    g.save();
+    g.translate(x, y);
+    if (flip) g.scale(1, -1);
+    g.drawImage(im, -box / 2, -box / 2);
+    g.restore();
   }
 
   // ---- pieces of the frame
@@ -527,8 +536,15 @@ export function createView(ctx, { TUNING, START_BTN }) {
     const who = info.turn;
     for (let i = 0; i < 4; i++) {
       const r = optRect(i);
-      const k = easeOutBack(clamp01((qT - 0.04 - i * 0.04) / 0.2));
-      if (k <= 0.01) continue;
+      const k = easeOutBack(clamp01((optT - i * 0.07) / 0.2));
+      if (k <= 0.01) {                                   // still loading: an empty place with three dots
+        rr(g, r.x + 4, r.y + 4, r.w - 8, r.h - 8, 13); g.fillStyle = 'rgba(255,255,255,0.06)'; g.fill();
+        for (let q = 0; q < 3; q++) {
+          g.beginPath(); g.arc(r.x + r.w / 2 + (q - 1) * 22, r.y + r.h / 2, 5, 0, Math.PI * 2);
+          g.fillStyle = `rgba(143,176,255,${0.25 + 0.5 * Math.max(0, Math.sin(t * 7 - q * 0.9 - i * 0.4))})`; g.fill();
+        }
+        continue;
+      }
       const struck = info.struck.includes(i);
       if (info.removed.includes(i) && !over) {           // taken by the cards: only the empty place is left
         rr(g, r.x + 4, r.y + 4, r.w - 8, r.h - 8, 13); g.fillStyle = 'rgba(255,255,255,0.05)'; g.fill();
@@ -572,6 +588,11 @@ export function createView(ctx, { TUNING, START_BTN }) {
   }
 
   function drawBar(g, info) {
+    if (info.phase === 'read') {                         // loading: fills up, and the buttons go live when it is full
+      rr(g, BAR.x - 4, BAR.y - 4, BAR.w + 8, BAR.h + 8, 10); g.fillStyle = OUT; g.fill();
+      rr(g, BAR.x, BAR.y, BAR.w * info.readFrac, BAR.h, 7); g.fillStyle = GOLD; g.fill();
+      return;
+    }
     const live = info.phase === 'ask' || info.phase === 'answer';
     if (!live && info.phase !== 'suspense') return;
     const frac = info.timeLimit > 0 ? clamp01(info.timeLeft / info.timeLimit) : 0;
@@ -605,6 +626,7 @@ export function createView(ctx, { TUNING, START_BTN }) {
     // the button: goes down with the open hand, burns while it is this player's turn
     const b = buttonAt(i);
     const down = manPose[i].press || 0;
+    const dead = info.phase === 'read' || (info.phase === 'ask' && p.blockT > 0);
     const lit = mine && !['wrong', 'nobody'].includes(info.phase);
     if (lit) {
       g.save(); g.globalCompositeOperation = 'lighter';
@@ -612,7 +634,7 @@ export function createView(ctx, { TUNING, START_BTN }) {
     }
     rr(g, b.x - 27, b.y - 2, 54, 10, 4); g.fillStyle = OUT; g.fill();
     g.beginPath(); g.ellipse(b.x, b.y, 21, 15 - down * 8, 0, Math.PI, 0); g.closePath();
-    g.fillStyle = lit ? '#ffffff' : RED; g.fill(); g.lineWidth = 4; g.strokeStyle = OUT; g.stroke();
+    g.fillStyle = lit ? '#ffffff' : dead ? '#6b6b78' : RED; g.fill(); g.lineWidth = 4; g.strokeStyle = OUT; g.stroke();
     // name and score
     label(g, NAMES[i], cx, DESK_Y + 36, 18, '#ffffff');
     rr(g, cx - 78 + L.side * 14, DESK_Y + 50, 156, 54, 8); g.fillStyle = OUT; g.fill();
@@ -654,6 +676,8 @@ export function createView(ctx, { TUNING, START_BTN }) {
       g.restore();
       if (info.phase === 'intro') { word = !p.tested ? 'ABRA A MÃO' : seat.closed ? 'PRONTO' : 'FECHE A MÃO'; col = p.tested && seat.closed ? '#6ee39a' : GOLD; }
       else if (info.phase === 'ready') { word = seat.closed ? 'PRONTO' : 'FECHE A MÃO'; col = seat.closed ? '#6ee39a' : '#ff8a7a'; }
+      else if (info.phase === 'read') { word = p.burned ? 'QUEIMOU!' : 'AGUARDE'; col = p.burned ? '#ff8a7a' : GOLD; }
+      else if (info.phase === 'ask' && p.blockT > 0) { word = 'TRAVADO'; col = '#ff8a7a'; }
       else if (info.phase === 'ask') { word = p.armed ? 'VALENDO' : 'FECHE A MÃO'; col = p.armed ? '#6ee39a' : '#ff8a7a'; }
       else if (info.phase === 'answer' && mine && seat.joinha && p.help) { word = 'CARTAS?'; col = GOLD; }
       else if (info.phase === 'answer' && mine) { word = seat.value ? `${seat.value} ${seat.value > 1 ? 'DEDOS' : 'DEDO'}` : '1 A 4 DEDOS'; col = GOLD; }
@@ -664,11 +688,28 @@ export function createView(ctx, { TUNING, START_BTN }) {
     }
   }
 
+  // Leaving: a reminder under the close button, and a big warning while the thumbs-down is being held.
+  function drawExit(g, info) {
+    rr(g, 1209, 76, 70, 74, 10); g.fillStyle = 'rgba(16,8,34,0.72)'; g.fill();
+    drawSign(g, 'thumb_up', 1244, 104, 44, '#ffffff', true);
+    label(g, 'SAIR', 1244, 138, 13, '#ffffff');
+    if (info.exitFrac <= 0) return;
+    g.fillStyle = 'rgba(10,4,26,0.88)'; g.fillRect(0, 0, W, H);
+    const cx = 640; const cy = 330;
+    g.lineCap = 'round';
+    g.beginPath(); g.arc(cx, cy, 104, 0, Math.PI * 2); g.strokeStyle = 'rgba(255,255,255,0.18)'; g.lineWidth = 16; g.stroke();
+    g.beginPath(); g.arc(cx, cy, 104, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * info.exitFrac); g.strokeStyle = RED; g.stroke();
+    drawSign(g, 'thumb_up', cx, cy + Math.sin(t * 9) * 4, 130, '#ffffff', true);
+    outlined(g, 'SAINDO DO JOGO…', cx, 160, 46, '#ffffff', { stroke: '#7a1844', lw: 12 });
+    label(g, `${NAMES[Math.max(0, info.exitWho)]}: solte o sinal para continuar jogando`, cx, 490, 24, '#ffd9d4');
+  }
+
   // Left of the host: the one thing to do now.
   function drawTip(g, info) {
     let title = ''; let sub = ''; let col = GOLD; let pose = null; let help = false;
     const name = info.turn >= 0 ? NAMES[info.turn] : '';
-    if (info.phase === 'ask') { title = 'ABRA A MÃO!'; sub = info.manual ? 'ou teclas A e L' : 'quem abrir antes responde'; pose = Math.sin(t * 7) > -0.2 ? 'palm' : 'fist'; }
+    if (info.phase === 'read') { title = 'AGUARDE'; sub = 'abriu antes, queimou'; pose = 'fist'; }
+    else if (info.phase === 'ask') { title = 'ABRA A MÃO!'; sub = info.manual ? 'ou teclas A e L' : 'quem abrir antes responde'; pose = Math.sin(t * 7) > -0.2 ? 'palm' : 'fist'; }
     else if (info.phase === 'answer') { title = name; sub = info.stealing ? `acertou, rouba ${info.prize}` : info.risk ? `se errar, perde ${info.risk}` : 'responda com os dedos'; help = info.players[info.turn].help; col = COLORS[info.turn].hi; pose = Math.sin(t * 4) > 0 ? 'victory' : 'point'; }
     else if (info.phase === 'steal') { title = 'REPASSA!'; sub = `${name}: vale ${TUNING.stealValue} ponto`; col = COLORS[info.turn].hi; }
     else if (info.phase === 'right') { title = `+${info.gain}`; sub = info.stealing ? 'roubou a pergunta' : name; col = '#6ee39a'; }
@@ -806,7 +847,7 @@ export function createView(ctx, { TUNING, START_BTN }) {
     toggleMusic() { musicOn = !musicOn; },
     release() { if (typeof ctx.sfx.music === 'function') ctx.sfx.music(null); },
     reset() {
-      t = 0; bubble = null; qT = 99; tickT = 0; rollT = 0; beatT = 0; clapT = 0; hurried = false; cardStep = 0; fitFor = ''; confettiT = 0; stampT = 99;
+      t = 0; bubble = null; qT = 99; optT = 99; tickT = 0; rollT = 0; beatT = 0; clapT = 0; hurried = false; cardStep = 0; fitFor = ''; confettiT = 0; stampT = 99;
       shown[0] = 0; shown[1] = 0; handPts = [null, null]; light.x = 640; light.dim = 0;
       for (const set of [host, ...men]) for (const k of Object.keys(set)) { set[k].x = 0; set[k].v = 0; }
     },
@@ -829,10 +870,29 @@ export function createView(ctx, { TUNING, START_BTN }) {
         speak(SAY.round[d.index] || SAY.round[0], 2.4);
       } else if (type === 'ready') { sfx.play(d.point.some(Boolean) ? 'grumble' : 'paper'); speak(say(d.point.some(Boolean) ? SAY.point : SAY.ready), 1.5); }
       else if (type === 'question') {
-        qT = 0; hurried = false; tickT = 0;
+        qT = 0; optT = -99;
+        sfx.play('paper');
+        speak(say(SAY.read), 1.8);
+      } else if (type === 'options') {
+        optT = 0;
+        sfx.play('spot');
+      } else if (type === 'live') {
+        hurried = false; tickT = 0;
         sfx.play('go');
-        fx.flash('#ffffff', 0.18, 0.12);
+        fx.flash('#ffffff', 0.2, 0.14);
+        fx.ring(640, SCR.y + SCR.h / 2, { r0: 60, r1: 460, life: 0.4, color: GOLD, width: 9 });
         speak(say(SAY.ask), 1.1);
+      } else if (type === 'burn') {
+        const b = buttonAt(d.who);
+        sfx.play('memo');
+        fx.shake(0.2);
+        fx.floatText(DESK_X[d.who], 230, 'QUEIMOU!', { color: '#ff9a8f', size: 34, life: 1.2, rise: 40 });
+        fx.burst(b.x, b.y - 8, { count: 14, colors: ['#8a8a94', '#c9ccd6', '#4a4a55'], speed: [40, 160], angle: -Math.PI / 2, spread: 1.4, life: [0.5, 1], size: [6, 13], gravity: -120, shape: 'circle' });
+        men[d.who].squash.v += 8;
+        speak(SAY.burn[d.who], 1.5);
+      } else if (type === 'leaving') {
+        sfx.play('aww');
+        speak(say(SAY.leaving), 1.6);
       } else if (type === 'buzz') {
         const b = buttonAt(d.who);
         const c = COLORS[d.who];
@@ -894,6 +954,7 @@ export function createView(ctx, { TUNING, START_BTN }) {
       const { sfx, fx } = ctx;
       t += dt;
       qT += dt;
+      optT += dt;
       stampT += dt;
       if (bubble) { bubble.t += dt; if (bubble.t >= bubble.life) bubble = null; }
       const live = info.phase === 'ask' || info.phase === 'answer';
@@ -975,6 +1036,7 @@ export function createView(ctx, { TUNING, START_BTN }) {
       drawAudience(g);
       if (info.phase === 'over') drawAward(g, info, hand);
       else { drawTip(g, info); drawBubble(g); }
+      drawExit(g, info);
     },
   };
 }

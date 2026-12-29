@@ -14,6 +14,7 @@ import { fakeCtx, fakeG, run, runUntil, seededRng } from './helpers.mjs';
 
 // A hand showing `shape` ('fist', 'palm', 'thumb_up' or 1..4 fingers) at x (0..1) in the picture.
 function shapeOf(shape) {
+  if (shape === 'thumb_down') return poseHand('thumb_up').map((p) => ({ x: p.x, y: 1 - p.y }));
   if (typeof shape === 'string') return poseHand(shape);
   const open = poseHand('palm');
   const shut = poseHand('fist');
@@ -146,17 +147,75 @@ test('lobby: it only starts after both buttons were tested and both hands closed
   assert.equal(game.state.phase, 'round');
 });
 
-test('the question waits for two closed hands and is live from its very first frame', () => {
+test('the question waits for two closed hands; the buttons wait until it can be read', () => {
   const { game } = lobby();
   run(game, 0.2, duo('palm', 'palm'));
   run(game, TUNING.introHold + 0.1, duo('fist', 'fist'));
   run(game, TUNING.roundTime + 3, duo('fist', 'palm'));
   assert.equal(game.state.phase, 'ready', 'an open hand holds the question back');
-  assert.equal(game.state.question, null);
-  runUntil(game, (s) => s.phase === 'ask', duo('fist', 'fist'), 3);
+  runUntil(game, (s) => s.phase === 'read', duo('fist', 'fist'), 3);
+  assert.ok(game.state.question);
+  assert.equal(game.state.optionsUp, false, 'the question goes up alone');
+  const alone = runUntil(game, (s) => s.optionsUp, duo('fist', 'fist'), 5);
+  assert.ok(alone > TUNING.readBase && alone <= TUNING.readMax + 0.05, String(alone));
+  assert.equal(game.state.phase, 'read', 'options up, buttons still dead');
+  const more = runUntil(game, (s) => s.phase === 'ask', duo('fist', 'fist'), 5);
+  assert.ok(Math.abs(more - TUNING.optionsTime) < 0.05);
   run(game, TUNING.buzzHold + 0.04, duo('fist', 'palm'));
-  assert.equal(game.state.phase, 'answer');
-  assert.equal(game.state.turn, 1);
+  assert.deepEqual([game.state.phase, game.state.turn], ['answer', 1]);
+});
+
+test('false start: opening early never presses and blocks that button for a while', () => {
+  const start = () => {
+    const o = lobby();
+    run(o.game, 0.2, duo('palm', 'palm'));
+    run(o.game, TUNING.introHold + 0.1, duo('fist', 'fist'));
+    runUntil(o.game, (s) => s.phase === 'read', duo('fist', 'fist'), 8);
+    return o;
+  };
+  const { game, ctx } = start();
+  runUntil(game, (s) => s.phase === 'ask', duo('palm', 'fist'), 8);
+  assert.deepEqual(game.state.burned, [true, false]);
+  assert.ok(ctx.log.sfx.includes('memo'));
+  run(game, TUNING.burnTime + 1, duo('palm', 'fist'));
+  assert.equal(game.state.phase, 'ask', 'a hand kept open from before never presses');
+  run(game, TUNING.rearmHold + 0.05, duo('fist', 'fist'));
+  run(game, 0.1, duo('palm', 'fist'));
+  assert.equal(game.state.turn, 0, 'closed again, it is back in the race');
+  // the clean player has the button alone meanwhile
+  const b = start().game;
+  run(b, 0.2, duo('palm', 'fist'));
+  runUntil(b, (s) => s.phase === 'ask', duo('fist', 'fist'), 8);
+  run(b, 0.2, duo('palm', 'fist'));
+  assert.equal(b.state.phase, 'ask', 'still blocked');
+  run(b, 0.1, duo('palm', 'palm'));
+  assert.equal(b.state.turn, 1);
+});
+
+test('a held thumbs-down from either player leaves the game, from any phase; letting go cancels', () => {
+  for (const who of [0, 1]) {
+    for (const from of ['intro', 'ask']) {
+      const { game, ctx } = from === 'ask' ? toAsk() : lobby();
+      const down = who ? duo('fist', 'thumb_down') : duo('thumb_down', 'fist');
+      run(game, TUNING.exitHold - 0.3, down);
+      game.draw(fakeG());
+      run(game, 0.1, duo('fist', 'fist'));
+      run(game, TUNING.exitHold - 0.3, down);
+      assert.equal(ctx.log.exits, 0, 'letting go starts over');
+      run(game, 0.4, down);
+      assert.ok(ctx.log.exits >= 1, `${who} ${from}`);
+    }
+  }
+  // none of the playing signs looks like it, whatever the tilt of the hand
+  for (const pose of ['fist', 'palm', 'thumb_up', 1, 2, 3, 4]) {
+    for (const tilt of [-0.5, -0.25, 0, 0.25, 0.5]) {
+      const h = one(pose, 0.2);
+      const [cs, sn] = [Math.cos(tilt), Math.sin(tilt)];
+      h.landmarks = h.landmarks.map((p) => ({ x: 0.2 + (p.x - 0.2) * cs - (p.y - 0.5) * sn, y: 0.5 + (p.x - 0.2) * sn + (p.y - 0.5) * cs }));
+      const s = createSeats().read(0.016, makeHand({ present: true, aspect: 1, landmarks: h.landmarks, hands: [h] })).seats[0];
+      assert.equal(s.down, false, `${pose} ${tilt}`);
+    }
+  }
 });
 
 test('the first hand to open wins the race; one bad frame never presses', () => {
@@ -392,7 +451,7 @@ test('the view draws every phase, balanced, and never touches the game rng', () 
   }, () => { phases.add(game.state.phase); game.draw(g); });
   game.draw(g);
   assert.ok(i > 0);
-  for (const p of ['round', 'ready', 'ask', 'answer', 'suspense', 'right', 'wrong', 'steal', 'nobody', 'over']) assert.ok(phases.has(p), p);
+  for (const p of ['round', 'ready', 'read', 'ask', 'answer', 'suspense', 'right', 'wrong', 'steal', 'nobody', 'over']) assert.ok(phases.has(p), p);
   assert.equal(g.calls.save || 0, g.calls.restore || 0);
   const quiet = () => ({ reset() {}, release() {}, toggleMusic() {}, event() {}, update() {}, draw() {} });
   const asked = (quizView) => {

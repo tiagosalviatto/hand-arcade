@@ -7,6 +7,9 @@ export const HAND_TUNING = {
   forget: 2.5,          // s a missing hand's place is remembered (a lone hand goes to the nearest remembered place)
   openFingers: 4,       // extended fingers (thumb included) that count as an open hand: the button is pressed
   closedFingers: 1,     // at most this many (a thumb read loosely over a fist still counts as closed)
+  // Thumbs-down (leave the game): a lone thumb whose tip is this many palm lengths BELOW both the wrist and every
+  // knuckle. An upright fist with a loose thumb never gets there: its wrist is the lowest point.
+  thumbDown: 0.25,
   sameHand: 0.05,       // two "hands" closer than this (picture widths) are one hand detected twice
   fingers: FINGER_TUNING,
 };
@@ -32,7 +35,7 @@ function openness(lm, aspect) {
 }
 
 export function emptySeat() {
-  return { present: false, held: false, x: 0.5, y: 0.5, count: 0, value: 0, open: false, closed: false, joinha: false, openness: 0, landmarks: null };
+  return { present: false, held: false, x: 0.5, y: 0.5, count: 0, value: 0, open: false, closed: false, joinha: false, down: false, openness: 0, landmarks: null };
 }
 
 function readSeat(h, aspect, T) {
@@ -44,9 +47,12 @@ function readSeat(h, aspect, T) {
   seat.x = c.x;
   seat.y = c.y;
   seat.count = r.count;
-  seat.joinha = r.joinha;
+  const lm = h.landmarks;
+  const palm = Math.hypot((lm[0].x - lm[9].x) * aspect, lm[0].y - lm[9].y) || 1e-6;
+  seat.down = r.thumbOnly && (lm[4].y - Math.max(lm[0].y, lm[5].y, lm[9].y, lm[13].y, lm[17].y)) / palm >= T.thumbDown;
+  seat.joinha = r.joinha && !seat.down;
   seat.open = r.count >= T.openFingers && r.ext[1] && r.ext[2] && r.ext[3];
-  seat.closed = !r.joinha && r.count <= T.closedFingers && !r.ext[1] && !r.ext[2] && !r.ext[3] && !r.ext[4];
+  seat.closed = !r.joinha && !seat.down && r.count <= T.closedFingers && !r.ext[1] && !r.ext[2] && !r.ext[3] && !r.ext[4];
   // The answer: 1 to 4 fingers. A lone thumb is not a "1" (a fist often reads like that); four fingers is a 4
   // only without the thumb, because an open hand is the button.
   seat.value = r.thumbOnly || r.count > 4 ? 0 : r.count;

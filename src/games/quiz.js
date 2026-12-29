@@ -1,6 +1,6 @@
 // Office Quizz: a game show for two players, one hand each, in front of the same camera.
-// Both keep the hand closed. The question and its four options go up together and the buttons are live at once:
-// opening the hand IS pressing the button. Whoever opens first answers with 1 to 4 fingers. A wrong answer (or
+// Both keep the hand closed. The question goes up alone, then its four options, and only then the buttons go live:
+// opening the hand IS pressing the button, and opening it early is a false start. Whoever opens first answers with 1 to 4 fingers. A wrong answer (or
 // none) hands the question to the other player. Every question is worth the same single point from the first to
 // the last, right, wrong or stolen, so no round can decide the match by itself: what grows is the difficulty.
 // First to 10 wins, but only two points clear. Each player has one help, the cards, called with a thumbs-up while
@@ -19,9 +19,9 @@ export const TUNING = {
   // ---- the blocks only change the questions. tiers: the levels it takes turns between. askTime: seconds to press
   // the button. answerTime: seconds to answer after pressing. suspense: drum roll before the result.
   rounds: [
-    { name: 'Aquecimento', questions: 5, tiers: [0], askTime: 15, answerTime: 7, suspense: 0.7, hint: 'Perguntas fáceis: ganha a mão mais rápida' },
-    { name: 'Esquentou', questions: 7, tiers: [1, 1, 0], askTime: 15, answerTime: 7, suspense: 0.9, hint: 'Agora precisa pensar um pouco' },
-    { name: 'Hora da verdade', questions: Infinity, tiers: [2, 1], askTime: 16, answerTime: 7, suspense: 1.2, hint: 'As mais difíceis entram em jogo' },
+    { name: 'Aquecimento', questions: 5, tiers: [0], askTime: 10, answerTime: 5.5, suspense: 0.7, hint: 'Perguntas fáceis: ganha a mão mais rápida' },
+    { name: 'Esquentou', questions: 7, tiers: [1, 1, 0], askTime: 10, answerTime: 5.5, suspense: 0.9, hint: 'Agora precisa pensar um pouco' },
+    { name: 'Hora da verdade', questions: Infinity, tiers: [2, 1], askTime: 12, answerTime: 5.5, suspense: 1.2, hint: 'As mais difíceis entram em jogo' },
   ],
   penalty: 1,             // points lost by a player who pressed and got it wrong (never below zero)
   stealValue: 1,          // points for answering a question the other player missed
@@ -32,6 +32,15 @@ export const TUNING = {
   helpGuard: 0.5,         // not right after the turn starts: the hand is still moving
   helpTime: 3,            // seconds given back
   helpLeaves: 2,          // options left on the screen
+  // ---- reading time: nobody can press before it ends
+  readBase: 1.3,          // s the question stays alone on the screen...
+  readPerChar: 0.035,     // ...plus this for each character of it
+  readMax: 3.8,
+  optionsTime: 1.6,       // s the options are up before the buttons go live
+  burnTime: 1.5,          // false start: that player's button stays dead this long after the others go live
+  // ---- leaving: a thumbs-down from either player
+  exitHold: 1.6,          // s it must be held...
+  exitShow: 0.25,         // ...and from when the warning is on the screen
   // ---- reading the hands
   buzzHold: 0.05,         // an open hand must last this long: two camera frames, so one bad frame never presses
   answerHold: 0.6,        // 1 to 4 fingers held this long lock the answer
@@ -90,6 +99,10 @@ export function createGame(ctx) {
   let winner = -1;
   let gateT = 0;
   let againT = 0;
+  let exitT = 0;
+  let exitWho = -1;
+  let readTime = 0;           // s the current question stays alone
+  let optionsUp = false;
   let lastHand = null;
   let seats = [emptySeat(), emptySeat()];
   let landmarks = false;
@@ -98,7 +111,7 @@ export function createGame(ctx) {
   const keys = { buzz: [false, false], option: null, confirm: false, help: false };
 
   const freshPlayer = () => ({
-    score: 0, stats: emptyStats(), tested: false, help: true, helpT: 0,
+    score: 0, stats: emptyStats(), tested: false, help: true, helpT: 0, burned: false, blockT: 0,
     armed: false, goneT: 0, closedT: 0, openT: 0, onset: 0,
     value: 0, holdT: 0, graceT: 0,
   });
@@ -151,14 +164,40 @@ export function createGame(ctx) {
     emit('ready', { round: round(), index: qIndex, point: canWin() });
   }
 
-  function enterAsk() {
-    question = dealer.next(round().tiers[qIndex % round().tiers.length]);
+  // The question alone, then the options, both with dead buttons.
+  function enterRead() {
+    const { tiers } = round();
+    question = dealer.next(tiers[qIndex % tiers.length]);
     asked += 1;
+    readTime = Math.min(T.readMax, T.readBase + question.text.length * T.readPerChar);
+    optionsUp = false;
+    for (const p of players) { p.burned = false; p.blockT = 0; p.openT = 0; }
+    go('read');
+    emit('question', { question });
+  }
+
+  // Opening the hand (or hitting the key) before the buttons go live.
+  function watchFalseStart(dt) {
+    seats.forEach((s, i) => {
+      const p = players[i];
+      p.openT = s.present && !s.held && s.open ? p.openT + dt : 0;
+      if (p.burned || !(keys.buzz[i] || p.openT >= T.buzzHold)) return;
+      p.burned = true;
+      emit('burn', { who: i });
+    });
+  }
+
+  function enterAsk() {
     timeLimit = round().askTime;
     timeLeft = timeLimit;
-    for (const p of players) { p.armed = true; p.goneT = 0; p.closedT = 0; p.openT = 0; clearHold(p); }
+    for (const p of players) {
+      p.armed = !p.burned;
+      p.blockT = p.burned ? T.burnTime : 0;
+      p.goneT = 0; p.closedT = 0; p.openT = 0;
+      clearHold(p);
+    }
     go('ask');
-    emit('question', { question, round: round(), limit: timeLimit });
+    emit('live');
   }
 
   function enterAnswer(who, steal) {
@@ -259,6 +298,7 @@ export function createGame(ctx) {
     const hits = [];
     seats.forEach((s, i) => {
       const p = players[i];
+      if (p.blockT > 0) { p.blockT = Math.max(0, p.blockT - dt); if (p.blockT > 0) return; }
       if (!s.present) { p.goneT += dt; p.openT = 0; p.closedT = 0; if (p.goneT > T.disarmAfter) p.armed = false; return; }
       p.goneT = 0;
       if (s.held) return;                       // no fresh picture of this hand: wait for one
@@ -272,7 +312,7 @@ export function createGame(ctx) {
       p.openT += dt;
       if (p.openT >= T.buzzHold) hits.push(i);
     });
-    keys.buzz.forEach((b, i) => { if (b && !hits.includes(i)) hits.push(i); });
+    keys.buzz.forEach((b, i) => { if (b && players[i].blockT <= 0 && !hits.includes(i)) hits.push(i); });
     if (hits.length < 2) return hits.length ? hits[0] : -1;
     // Same camera frame: the longer-open hand, then the wider one, then a coin.
     const [a, b] = players;
@@ -306,6 +346,16 @@ export function createGame(ctx) {
     return keys.help || p.helpT >= T.helpHold;
   }
 
+  // Thumbs-down held by the same player: leaves the game from any screen.
+  function readExit(dt) {
+    const who = seats[0].down ? 0 : seats[1].down ? 1 : -1;
+    if (who < 0 || (exitWho >= 0 && who !== exitWho)) { exitWho = who; exitT = 0; return false; }
+    if (exitWho < 0) emit('leaving', { who });
+    exitWho = who;
+    exitT += dt;
+    return exitT >= T.exitHold;
+  }
+
   const bothClosed = () => manual || (seats[0].closed && seats[1].closed);
 
   function onKey(ev) {
@@ -325,6 +375,8 @@ export function createGame(ctx) {
       roundIndex = 0;
       qIndex = 0;
       gateT = 0;
+      exitT = 0;
+      exitWho = -1;
       clearKeys();
       go('intro');
       if (!listening && typeof window !== 'undefined' && window.addEventListener) {
@@ -354,6 +406,7 @@ export function createGame(ctx) {
       const r = reader.read(dt, hand);
       seats = r.seats;
       landmarks = r.landmarks;
+      if (readExit(dt)) { ctx.exit(); return; }
       phaseT += dt;
 
       if (phase === 'intro') {
@@ -370,7 +423,11 @@ export function createGame(ctx) {
         if (phaseT >= T.roundTime) enterReady();
       } else if (phase === 'ready') {
         gateT = bothClosed() ? gateT + dt : 0;
-        if (phaseT >= T.readyMin && gateT >= T.readyHold) enterAsk();
+        if (phaseT >= T.readyMin && gateT >= T.readyHold) enterRead();
+      } else if (phase === 'read') {
+        watchFalseStart(dt);
+        if (!optionsUp && phaseT >= readTime) { optionsUp = true; emit('options'); }
+        if (phaseT >= readTime + T.optionsTime) enterAsk();
       } else if (phase === 'ask') {
         timeLeft = Math.max(0, timeLeft - dt);
         const who = readButtons(dt);
@@ -415,8 +472,12 @@ export function createGame(ctx) {
       view.release();
     },
 
-    // Read by the shell: the ring cursor would follow only one of the two hands. The end screen has buttons.
-    get hideCursor() { return landmarks && phase !== 'over'; },
+    // Read by the shell: the ring cursor would follow only one of the two hands. The end screen has buttons,
+    // and a hand reaching for the close button gets the ring back.
+    get hideCursor() {
+      const reaching = lastHand && lastHand.x > 0.8 && lastHand.y < 0.3;
+      return landmarks && phase !== 'over' && !reaching;
+    },
 
     // Everything the view needs to draw the frame.
     get info() {
@@ -431,6 +492,9 @@ export function createGame(ctx) {
         hold: turn >= 0 && phase === 'answer' && players[turn].value > 0
           ? { option: players[turn].value - 1, frac: Math.min(1, players[turn].holdT / T.answerHold) } : null,
         gateFrac: Math.min(1, gateT / (phase === 'intro' ? T.introHold : T.readyHold)),
+        exitFrac: exitT > T.exitShow ? Math.min(1, exitT / T.exitHold) : 0, exitWho,
+        optionsUp: phase !== 'read' || optionsUp,
+        readFrac: phase === 'read' ? Math.min(1, phaseT / (readTime + T.optionsTime)) : 1,
         againFrac: Math.min(1, againT / T.againHold),
       };
     },
@@ -439,7 +503,7 @@ export function createGame(ctx) {
       return {
         phase, round: roundIndex, qIndex, asked, turn, stealing, locked, winner, manual,
         scores: players.map((p) => p.score), stats: players.map((p) => ({ ...p.stats })),
-        armed: players.map((p) => p.armed), tested: players.map((p) => p.tested),
+        armed: players.map((p) => p.armed), burned: players.map((p) => p.burned), optionsUp, tested: players.map((p) => p.tested),
         question: question ? question.text : null, answer: question ? question.answer : null,
         struck: struck.slice(), removed: removed.slice(), help: players.map((p) => p.help), timeLeft: +timeLeft.toFixed(3), tiers: TIERS.length,
       };

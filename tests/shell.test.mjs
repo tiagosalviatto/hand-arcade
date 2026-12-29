@@ -216,6 +216,7 @@ test('kit: shadowText, placePoints and lerpPoints', () => {
 
 const THREE = ['a', 'b', 'c'].map((id) => ({ meta: { id, title: id, icon: 'icon_' + id } }));
 const rects3 = iconRects(3);
+const MID = { x: 0.5, y: 312 / 720 };
 const over = (i) => ({ x: (rects3[i].x + rects3[i].w / 2) / 1280, y: (rects3[i].y + rects3[i].h / 2) / 720 });
 const TR = (state, extra = {}) => ({ state, since: 0, justFound: false, justLost: false, paused: false, resume: 0, ...extra });
 
@@ -264,18 +265,18 @@ test('desktop: iconRects(3) inside canvas, non-overlapping, wide enough', () => 
 
 test('desktop: pinch on an icon returns the id only after the open transition', () => {
   const { desktop, played, fx } = makeDesktop();
-  desktop.update(0.016, makeHand({ present: true, ...over(1) }));
+  desktop.update(0.016, makeHand({ present: true, ...over(0) }));
   assert.equal(desktop.opening(), false);
-  assert.equal(desktop.update(0.016, makeHand({ present: true, ...over(1), pinchStart: true, pinch: true })), null);
+  assert.equal(desktop.update(0.016, makeHand({ present: true, ...over(0), pinchStart: true, pinch: true })), null);
   assert.equal(desktop.opening(), true);
   assert.equal(played.filter((n) => n === 'open').length, 1);
   assert.ok(fx.log.some((e) => e[0] === 'burst'), 'icon burst');
   assert.ok(fx.log.some((e) => e[0] === 'ring'), 'icon ring');
 
   // keep the hand there (the same pinch must not leak or repeat); the id arrives after openTime
-  const held = makeHand({ present: true, ...over(1), pinch: true });
+  const held = makeHand({ present: true, ...over(0), pinch: true });
   const { id, t } = runFor(desktop, 1, held);
-  assert.equal(id, 'b');
+  assert.equal(id, 'a');
   assert.ok(t >= TUNING.openTime - 1e-9, `id came too early: ${t}`);
   assert.ok(t <= TUNING.openTime + 0.05, `id came too late: ${t}`);
   assert.equal(desktop.opening(), false);
@@ -293,11 +294,67 @@ test('desktop: a transition cannot be redirected by another pinch', () => {
   assert.equal(id, 'a');
 });
 
-test('desktop: every icon opens its own game', () => {
+test('desktop: a pinch on a side game brings it to the middle, a second one there opens it', () => {
   for (let i = 0; i < 3; i++) {
     const { desktop } = makeDesktop();
-    desktop.update(0.016, makeHand({ present: true, ...over(i), pinchStart: true }));
-    assert.equal(runFor(desktop, 1, makeHand({ present: true, ...over(i) })).id, ['a', 'b', 'c'][i]);
+    if (i > 0) {
+      desktop.update(0.016, makeHand({ present: true, ...over(i), pinchStart: true }));
+      assert.equal(desktop.opening(), false);
+      assert.equal(runFor(desktop, 1, emptyHand()).id, null);
+    }
+    assert.equal(desktop.featured(), i);
+    desktop.update(0.016, makeHand({ present: true, ...MID, pinchStart: true }));
+    assert.equal(runFor(desktop, 1, makeHand({ present: true, ...MID })).id, ['a', 'b', 'c'][i]);
+  }
+});
+
+test('carousel: resting on a side passes the games one at a time, slowly, and loops', () => {
+  const { desktop } = makeDesktop();
+  const right = makeHand({ present: true, x: 0.72, y: 0.45 });
+  runFor(desktop, TUNING.firstWait - 0.05, right);
+  assert.equal(desktop.featured(), 0, 'a quick pass moves nothing');
+  runFor(desktop, 0.1, right);
+  assert.equal(desktop.featured(), 1);
+  runFor(desktop, TUNING.fastWait - 0.1, right);
+  assert.equal(desktop.featured(), 1, 'rests before the next one');
+  runFor(desktop, TUNING.slowWait, right);
+  assert.equal(desktop.featured(), 2);
+  runFor(desktop, 3, makeHand({ present: true, ...MID }));
+  assert.equal(desktop.featured(), 2, 'the middle never moves it');
+  runFor(desktop, TUNING.slowWait + 0.1, right);
+  assert.equal(desktop.featured(), 0, 'past the last comes the first');
+  runFor(desktop, TUNING.firstWait + 0.1, makeHand({ present: true, x: 0.28, y: 0.45 }));
+  assert.equal(desktop.featured(), 2, 'and backwards');
+});
+
+test('carousel: the edge is faster than next to the middle; outside the band nothing moves', () => {
+  const steps = (x, y = 0.45) => {
+    const { desktop, played } = makeDesktop();
+    runFor(desktop, 8, makeHand({ present: true, x, y }));
+    return played.filter((n) => n === 'tick').length;
+  };
+  assert.ok(steps(0.97) > steps(0.67), `${steps(0.97)} > ${steps(0.67)}`);
+  assert.equal(steps(0.97, 0.05), 0, 'reaching for the close button');
+  assert.equal(steps(0.15, 0.95), 0, 'reaching for the taskbar');
+});
+
+test('carousel: the middle game is the biggest target, and coming back from a game keeps the place', () => {
+  for (const n of [3, 4, 5, 6, 9]) {
+    const r = iconRects(n);
+    assert.ok(r.slice(1).every((x) => r[0].w >= x.w * 1.5), `n=${n}`);
+  }
+  const { desktop } = makeDesktop();
+  runFor(desktop, TUNING.firstWait + 0.1, makeHand({ present: true, x: 0.72, y: 0.45 }));
+  desktop.enter();
+  assert.equal(desktop.featured(), 1);
+});
+
+test('carousel: one and two games stay put at the ends; none does not throw', () => {
+  for (const n of [0, 1, 2]) {
+    const desktop = createDesktop({ games: THREE.slice(0, n), kit, art: { draw() {} }, sfx: { play() {} } });
+    runFor(desktop, 5, makeHand({ present: true, x: 0.9, y: 0.45 }));
+    assert.equal(desktop.featured(), n - 1);
+    desktop.draw(fakeG(), '12:00');
   }
 });
 
@@ -311,7 +368,7 @@ test('desktop: pinch only counts on pinchStart over an icon, elsewhere never ope
   assert.equal(desktop.opening(), false);
   // and for a long time after: still nothing
   assert.equal(runFor(desktop, 3, makeHand({ present: true, x: 0.02, y: 0.02, pinchStart: true, pinch: true })).id, null);
-  assert.equal(runFor(desktop, 3, makeHand({ present: true, ...over(1) })).id, null, 'no dwell selection');
+  assert.equal(runFor(desktop, 3, makeHand({ present: true, ...over(0) })).id, null, 'no dwell selection');
   assert.equal(played.includes('open'), false);
 });
 
@@ -384,9 +441,9 @@ test('desktop: draws with fakeG before any update, and during the window transit
 
 test('desktop: works without fx and without ghost', () => {
   const { desktop, played } = makeDesktop({ noFx: true });
-  desktop.update(0.016, makeHand({ present: true, ...over(2) }));
-  desktop.update(0.016, makeHand({ present: true, ...over(2), pinchStart: true }));
-  assert.equal(runFor(desktop, 1, makeHand({ present: true, ...over(2) })).id, 'c');
+  desktop.update(0.016, makeHand({ present: true, ...over(0) }));
+  desktop.update(0.016, makeHand({ present: true, ...over(0), pinchStart: true }));
+  assert.equal(runFor(desktop, 1, makeHand({ present: true, ...over(0) })).id, 'a');
   assert.ok(played.includes('open'));
   assert.doesNotThrow(() => desktop.draw(fakeG(), '12:34'));
   // tracking events with no ghost layer and no fx

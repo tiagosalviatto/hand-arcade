@@ -135,7 +135,8 @@ O placar nunca fica negativo, e um empate vai para perguntas de desempate. O jog
 |---|---|
 | Mover o cursor | Mova a mão; o cursor segue o centro da palma. |
 | Clicar | **Pinça**: junte polegar e indicador (no mouse: botão esquerdo). |
-| Abrir um jogo | Aponte para o ícone e faça a pinça. |
+| Passar os jogos | Descanse a mão à esquerda ou à direita da tela: os jogos passam um a um, devagar (mais perto da borda, um pouco mais rápido). |
+| Abrir um jogo | Pinça no jogo do meio, o maior. Pinça num jogo do lado traz ele para o meio. |
 | Fechar o jogo | Pinça no botão **X** do canto superior direito, ou `Esc`. |
 | Pular um tutorial | Pinça em **Pular**. Os tutoriais só aparecem na primeira partida de cada jogo; "Jogar de novo" não os repete. |
 | `M` | Troca para o modo mouse. |

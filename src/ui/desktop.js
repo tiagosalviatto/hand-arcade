@@ -1,7 +1,8 @@
-// Desktop shell drawn on the canvas: animated wallpaper, one big icon per game, taskbar with a
+// Desktop shell drawn on the canvas: animated wallpaper, a carousel of games, taskbar with a
 // tracking tray widget, first-detection sequence, toasts and the window-open transition.
 // Ported from the approved prototype proposta/mock/desktop.js, but state-driven instead of scripted.
-// Selection is pinch only: no dwell timers. See CONTRACTS.md section 10.
+// The game in the middle of the carousel is the big one. Holding the hand on either side passes the games one at a
+// time, on purpose slowly. Opening is pinch only, on the middle game; a pinch on a side game brings it to the middle.
 //
 // Importable in Node: nothing here touches the DOM at module top level (the wallpaper cache is an
 // offscreen canvas created lazily, only when `document` exists).
@@ -15,16 +16,25 @@ import { placePoints, lerpPoints } from './kit.js';
 const W = 1280;
 const H = 720;
 const TAU = Math.PI * 2;
-const ICON_SIZE = 200;
-const ICON_GAP = 80;
-const ICON_MIN_GAP = 40; // with six games or more the icons shrink instead of touching each other
-const ICON_TOP = 190;
+const ROW_Y = 312;       // centre line of the carousel
+// Carousel slots by distance from the middle (0, 1, 2, 3): how far to the side, icon box size, opacity.
+const SLOT_X = [0, 312, 525, 690];
+const SLOT_SIZE = [300, 180, 120, 90];
+const SLOT_ALPHA = [1, 0.9, 0.6, 0];
 const TASKBAR_H = 56;
 const TB_Y = H - TASKBAR_H;
 const LABEL_H = 56; // height of the title strip under an icon (part of the clickable / highlighted area)
 
 export const TUNING = {
   openTime: 0.35,            // s: window zoom from the icon to full screen; the game id is returned after it
+  // carousel: hand on a side -> wait -> one game passes -> rest -> the next one
+  sideZone: 190,             // px from the middle where the side zones begin (the middle game is 150 px wide each way)
+  bandTop: 150,              // px: the side zones only live in this band, so reaching for the close button,
+  bandBottom: 570,           //     the taskbar or the camera window never moves the carousel
+  firstWait: 0.55,           // s the hand must rest on a side before the first game passes
+  slowWait: 1.25,            // s between games right next to the middle...
+  fastWait: 0.7,             // ...and at the edge of the screen
+  slideSpring: { stiffness: 110, damping: 20 },
   hoverMargin: 10,           // px added around an icon (and its label) for hover / pinch hit-testing
   iconSpring: { stiffness: 260, damping: 19 }, // hover lift
   liftScale: 0.08,           // icon grows by this fraction at full hover
@@ -64,20 +74,28 @@ const NOOP_FX = {
   burst() {}, ring() {}, flash() {}, shake() {}, hitStop() {}, floatText() {},
 };
 
-// Icon boxes spread across the screen centre.
-export function iconRects(count) {
+// Distance of item `i` from the middle, in items. From three games on the carousel is a loop.
+function offsetOf(i, pos, n) {
+  const d = i - pos;
+  return n < 3 ? d : d - n * Math.floor(d / n + 0.5);
+}
+
+function slotValue(table, a) {
+  const k = Math.min(table.length - 1, a);
+  const i = Math.min(table.length - 2, Math.floor(k));
+  return lerp(table[i], table[i + 1], k - i);
+}
+
+function slotRect(d) {
+  const a = Math.abs(d);
+  const size = slotValue(SLOT_SIZE, a);
+  return { x: W / 2 + Math.sign(d) * slotValue(SLOT_X, a) - size / 2, y: ROW_Y - size / 2, w: size, h: size };
+}
+
+// Icon boxes with the carousel at rest on item `pos`.
+export function iconRects(count, pos = 0) {
   const n = Math.max(0, count | 0);
-  // The gap shrinks when the row would not fit (five icons), then the icons do (six), keeping a 40 px margin.
-  const room = W - 80;
-  const size = n * ICON_SIZE < room ? ICON_SIZE : (room - (n - 1) * ICON_MIN_GAP) / n;
-  const gap = n > 1 ? Math.min(ICON_GAP, (room - n * size) / (n - 1)) : 0;
-  const total = n * size + Math.max(0, n - 1) * gap;
-  const x0 = (W - total) / 2;
-  const rects = [];
-  for (let i = 0; i < n; i++) {
-    rects.push({ x: x0 + i * (size + gap), y: ICON_TOP + (ICON_SIZE - size) / 2, w: size, h: size });
-  }
-  return rects;
+  return Array.from({ length: n }, (_, i) => slotRect(offsetOf(i, pos, n)));
 }
 
 /* ------------------------------------------------------------------ */
@@ -131,7 +149,7 @@ function makeWallpaperCache() {
 /* ------------------------------------------------------------------ */
 
 export function createDesktop({ games, art, kit, sfx, fx, ghost }) {
-  const rects = iconRects(games.length);
+  const count = games.length;
   const FX = fx || NOOP_FX;
   const play = (name) => { if (sfx && typeof sfx.play === 'function') sfx.play(name); };
   const { PAL } = kit;
@@ -146,7 +164,12 @@ export function createDesktop({ games, art, kit, sfx, fx, ghost }) {
   let hx = W / 2;          // last known hand position in px (anchors the detection sequence)
   let hy = H * 0.45;
 
-  const lifts = rects.map(() => ({ x: 0, v: 0 }));
+  let target = 0;          // item the carousel is going to (unbounded: the loop has no first or last)
+  const slide = { x: 0, v: 0 };
+  let side = 0;            // -1 / 1: the hand is resting on that side
+  let sideT = 0;           // s it has been there since the last game passed
+  let sideWait = TUNING.firstWait;
+  const lifts = games.map(() => ({ x: 0, v: 0 }));
   const trayPinch = { x: 0, v: 0 };
 
   // tracking: normally passed in by the shell; a private monitor covers standalone use (tests)
@@ -220,14 +243,54 @@ export function createDesktop({ games, art, kit, sfx, fx, ghost }) {
     }
   }
 
+  const rectOf = (i) => slotRect(offsetOf(i, slide.x, count));
+  // Items fade out at the far end of the loop, where they jump to the other side.
+  const alphaOf = (i) => {
+    const a = Math.abs(offsetOf(i, slide.x, count));
+    return slotValue(SLOT_ALPHA, a) * (count < 3 ? 1 : 1 - seg(a, count / 2 - 0.5, count / 2));
+  };
+  const featured = () => (count ? ((target % count) + count) % count : -1);
+
   function hoverAt(hand) {
     if (!hand || !hand.present) return -1;
     const m = TUNING.hoverMargin;
-    for (let i = 0; i < rects.length; i++) {
-      const r = rects[i];
-      if (kit.hit(hand, r.x - m, r.y - m, r.w + 2 * m, r.h + LABEL_H + 2 * m)) return i;
+    let best = -1;
+    for (let i = 0; i < count; i++) {
+      const r = rectOf(i);
+      if (alphaOf(i) < 0.3 || !kit.hit(hand, r.x - m, r.y - m, r.w + 2 * m, r.h + LABEL_H + 2 * m)) continue;
+      if (best < 0 || r.w > rectOf(best).w) best = i;
     }
-    return -1;
+    return best;
+  }
+
+  // Moves the carousel by `by` items. Returns false at the end of a carousel too short to loop.
+  function pass(by) {
+    const to = count < 3 ? clamp(target + by, 0, Math.max(0, count - 1)) : target + by;
+    if (to === target) return false;
+    target = to;
+    sideT = 0;
+    play('tick');
+    return true;
+  }
+
+  function stepCarousel(d, hand) {
+    let now = 0;
+    let depth = 0;
+    if (count > 1 && hand && hand.present) {
+      const dx = hand.x * W - W / 2;
+      const y = hand.y * H;
+      if (Math.abs(dx) > TUNING.sideZone && y > TUNING.bandTop && y < TUNING.bandBottom) {
+        now = Math.sign(dx);
+        depth = seg(Math.abs(dx), TUNING.sideZone, W / 2 - 60);
+      }
+    }
+    if (now !== side) { side = now; sideT = 0; sideWait = TUNING.firstWait; }
+    if (!side) return;
+    sideT += d;
+    if (sideT >= sideWait) {
+      if (pass(side)) sideWait = lerp(TUNING.slowWait, TUNING.fastWait, depth);
+      else sideT = sideWait;
+    }
   }
 
   // update(dt, hand[, tracking]) -> game id | null. The id comes back only after the window-open transition.
@@ -242,6 +305,9 @@ export function createDesktop({ games, art, kit, sfx, fx, ghost }) {
       hy = hand.y * H;
     }
     spring(trayPinch, hand && hand.present && hand.pinch ? 1 : 0, d, TUNING.trayPinchSpring);
+
+    if (!trans) stepCarousel(d, hand);
+    spring(slide, target, d, TUNING.slideSpring);
 
     if (trans) {
       // the icon stays lifted while its window opens; input is ignored until the game takes over
@@ -264,8 +330,11 @@ export function createDesktop({ games, art, kit, sfx, fx, ghost }) {
     prevHovered = hovered;
     for (let i = 0; i < lifts.length; i++) spring(lifts[i], i === hovered ? 1 : 0, d, TUNING.iconSpring);
 
-    if (hovered >= 0 && hand.pinchStart) {
-      const r = rects[hovered];
+    if (hovered >= 0 && hand.pinchStart && hovered !== featured()) {
+      pass(Math.round(offsetOf(hovered, target, count)));
+      sideWait = TUNING.slowWait;
+    } else if (hovered >= 0 && hand.pinchStart) {
+      const r = rectOf(hovered);
       const id = games[hovered].meta.id;
       play('open');
       FX.ring(r.x + r.w / 2, r.y + r.h / 2, { r0: 60, r1: 170, life: 0.4, color: '#ffffff', width: 6 });
@@ -278,12 +347,14 @@ export function createDesktop({ games, art, kit, sfx, fx, ghost }) {
     return null;
   }
 
-  // Replays the icon pop-in (used when the shell comes back from a game).
+  // Replays the icon pop-in (used when the shell comes back from a game). The carousel stays on that game.
   function enter() {
     introT = 0;
     trans = null;
     hovered = -1;
     prevHovered = -1;
+    side = 0;
+    sideT = 0;
     for (let i = 0; i < lifts.length; i++) { lifts[i].x = 0; lifts[i].v = 0; }
   }
 
@@ -307,16 +378,22 @@ export function createDesktop({ games, art, kit, sfx, fx, ghost }) {
   }
 
   function drawIcons(g) {
-    kit.shadowText(g, 'Sala de Jogos', W / 2, 92, 48, PAL.light);
-    kit.text(g, 'Aponte para um ícone e junte polegar e indicador (pinça) para abrir', W / 2, 142, {
+    kit.shadowText(g, 'Sala de Jogos', W / 2, 76, 48, PAL.light);
+    kit.text(g, 'Mão para o lado passa os jogos. Pinça no jogo do meio para abrir', W / 2, 119, {
       size: 24, align: 'center', color: '#e8ffff', baseline: 'middle',
     });
-    for (let i = 0; i < rects.length; i++) {
-      const r = rects[i];
+    // far ones first, so the middle game is on top while they pass
+    const order = games.map((_, i) => i).sort((a, b) => Math.abs(offsetOf(b, slide.x, count)) - Math.abs(offsetOf(a, slide.x, count)));
+    for (const i of order) {
+      const r = rectOf(i);
+      const away = Math.abs(offsetOf(i, slide.x, count));
+      const shade = alphaOf(i);
+      if (shade <= 0.01) continue;
+      const k = r.w / 200;   // everything around the icon was sized for a 200 px box
       const mod = games[i];
       const cx = r.x + r.w / 2;
       const cy = r.y + r.h / 2;
-      const popK = seg(introT, i * TUNING.introStagger, i * TUNING.introStagger + TUNING.introTime);
+      const popK = seg(introT, away * TUNING.introStagger, away * TUNING.introStagger + TUNING.introTime);
       const pop = ease.outBack(popK);
       if (pop <= 0.001) continue;
       const lift = clamp(lifts[i].x, 0, 1.15);
@@ -324,12 +401,12 @@ export function createDesktop({ games, art, kit, sfx, fx, ghost }) {
       const lp = TUNING.liftPx * lift;
 
       g.save();
-      g.globalAlpha = Math.min(1, pop);
+      g.globalAlpha = Math.min(1, pop) * shade;
       // soft shadow (stacked ellipses, no blur)
-      for (let k = 0; k < 3; k++) {
+      for (let q = 0; q < 3; q++) {
         g.beginPath();
-        g.ellipse(cx, r.y + r.h - 18 + lift * 8, 78 + k * 10 + lift * 10, 14 + k * 3, 0, 0, TAU);
-        g.fillStyle = `rgba(0,30,35,${(0.10 + 0.05 * lift).toFixed(3)})`;
+        g.ellipse(cx, r.y + r.h - 18 * k + lift * 8, (78 + q * 10 + lift * 10) * k, (14 + q * 3) * k, 0, 0, TAU);
+        g.fillStyle = `rgba(0,30,35,${(0.1 + 0.05 * lift).toFixed(3)})`;
         g.fill();
       }
       // selection frame with corner ticks
@@ -338,7 +415,7 @@ export function createDesktop({ games, art, kit, sfx, fx, ghost }) {
         const fy0 = r.y - 8 - lp;
         const fw = r.w + 52;
         const fh = r.h + 16 + LABEL_H;
-        g.globalAlpha = Math.min(1, pop) * Math.min(1, lift);
+        g.globalAlpha = Math.min(1, pop) * shade * Math.min(1, lift);
         g.fillStyle = 'rgba(0,0,128,0.55)';
         g.fillRect(fx0, fy0, fw, fh);
         g.strokeStyle = PAL.yellow;
@@ -352,13 +429,51 @@ export function createDesktop({ games, art, kit, sfx, fx, ghost }) {
         g.moveTo(fx0, fy0 + fh - L); g.lineTo(fx0, fy0 + fh); g.lineTo(fx0 + L, fy0 + fh);
         g.moveTo(fx0 + fw, fy0 + fh - L); g.lineTo(fx0 + fw, fy0 + fh); g.lineTo(fx0 + fw - L, fy0 + fh);
         g.stroke();
-        g.globalAlpha = Math.min(1, pop);
+        g.globalAlpha = Math.min(1, pop) * shade;
       }
       art.draw(g, mod.meta.icon, cx, cy - lp, r.w * 0.8 * sc, {});
       kit.text(g, mod.meta.title, cx, r.y + r.h + 40 - lp, {
-        size: r.w < ICON_SIZE ? 18 : 22, bold: true, align: 'center', baseline: 'middle', color: PAL.light,
+        size: Math.round(slotValue([32, 19, 15, 12], away)), bold: true, align: 'center', baseline: 'middle', color: PAL.light,
       });
       g.restore();
+    }
+    if (count > 1) drawGuides(g);
+  }
+
+  // The two arrows (the ring fills until the next game passes) and one dot per game.
+  function drawGuides(g) {
+    for (let s = -1; s <= 1; s += 2) {
+      if (count < 3 && (s < 0 ? target <= 0 : target >= count - 1)) continue;
+      const on = side === s && !trans;
+      const x = W / 2 + s * (W / 2 - 32);
+      g.save();
+      g.beginPath();
+      g.arc(x, ROW_Y, on ? 25 : 22, 0, TAU);
+      g.fillStyle = on ? 'rgba(0,0,128,0.75)' : 'rgba(0,30,35,0.4)';
+      g.fill();
+      g.lineCap = 'round';
+      if (on) {
+        g.beginPath();
+        g.arc(x, ROW_Y, 25, -Math.PI / 2, -Math.PI / 2 + TAU * clamp(sideT / sideWait));
+        g.strokeStyle = PAL.yellow;
+        g.lineWidth = 5;
+        g.stroke();
+      }
+      g.beginPath();
+      g.moveTo(x - s * 5, ROW_Y - 10);
+      g.lineTo(x + s * 6, ROW_Y);
+      g.lineTo(x - s * 5, ROW_Y + 10);
+      g.strokeStyle = PAL.light;
+      g.lineWidth = 5;
+      g.stroke();
+      g.restore();
+    }
+    for (let i = 0; i < count; i++) {
+      const on = i === featured();
+      g.beginPath();
+      g.arc(W / 2 + (i - (count - 1) / 2) * 26, 566, on ? 8 : 5, 0, TAU);
+      g.fillStyle = on ? PAL.yellow : 'rgba(255,255,255,0.45)';
+      g.fill();
     }
   }
 
@@ -509,7 +624,7 @@ export function createDesktop({ games, art, kit, sfx, fx, ghost }) {
     if (ta > 0.01) {
       const sc = ease.outBack(seg(seqT, 0.1, 0.45));
       g.globalAlpha = ta;
-      g.translate(W / 2, 480);
+      g.translate(W / 2, 26);   // above the title: everything below is carousel
       g.scale(sc, sc);
       kit.shadowText(g, 'Mão detectada!', 0, 0, 46, '#aaffea');
     }
@@ -519,7 +634,7 @@ export function createDesktop({ games, art, kit, sfx, fx, ghost }) {
   // window zooming out of an icon
   function drawWindow(g) {
     if (!trans) return;
-    const r = rects[trans.i];
+    const r = rectOf(trans.i);
     const p = ease.outCubic(trans.t / TUNING.openTime);
     if (p <= 0.001) return;
     const x = lerp(r.x, 0, p);
@@ -596,6 +711,7 @@ export function createDesktop({ games, art, kit, sfx, fx, ghost }) {
     draw,
     enter,
     hovered: () => hovered,   // index of the icon under the hand, -1 if none (the shell uses it for the cursor)
+    featured,                 // index of the game in the middle
     opening: () => !!trans,   // a window is zooming out right now
   };
 }

@@ -86,7 +86,7 @@ test('tracker: two RIGHT hands keep their own identity through order flips, drop
 test('question bank: four different options, no repeated question, short enough to read', () => {
   const seen = new Set();
   TIERS.forEach((tier, t) => {
-    assert.ok(tier.length >= 30, `tier ${t} is good for several matches`);
+    assert.ok(tier.length >= 70, `tier ${t} is good for several matches`);
     for (const q of tier) {
       assert.equal(q.length, 6, q[1]);
       assert.equal(new Set(q.slice(2)).size, 4, q[1]);
@@ -256,47 +256,76 @@ function playOut(game, plan, onFrame = () => {}) {
   }
 }
 
-test('scoring is gentle: values climb 1, 2, 3 and a mistake never costs more than a point', () => {
-  assert.deepEqual(TUNING.rounds.map((r) => r.value), [1, 2, 3]);
-  assert.equal(TUNING.penalty, 1);
-  assert.equal(TUNING.goal, 10);
-  // pressing blind (1 in 4) never pays, even before counting the steal it gives away
-  for (const r of TUNING.rounds) assert.ok(r.value * 0.25 - TUNING.penalty * 0.75 <= 0);
+test('every question is worth the same: right +1, wrong -1, steal +1, in every block', () => {
+  assert.deepEqual([TUNING.value, TUNING.penalty, TUNING.stealValue, TUNING.goal, TUNING.lead], [1, 1, 1, 10, 2]);
+  for (const r of TUNING.rounds) assert.equal(r.value, undefined);
+  const { game } = lobby(6);
+  const moves = new Map();
+  let last = [0, 0];
+  playOut(game, (s) => ({ who: s.asked % 3 ? 0 : 1, right: s.asked % 4 !== 0, steal: s.asked % 8 === 0 }), () => {
+    const s = game.state;
+    s.scores.forEach((v, i) => { if (v !== last[i]) { const k = `${s.round}:${v - last[i]}`; moves.set(k, 1); assert.equal(Math.abs(v - last[i]), 1); } });
+    last = s.scores;
+  });
+  assert.ok(moves.size >= 5, [...moves.keys()].join());
 });
 
-test('a whole match: first to 10 wins at once; wrong presses never go below zero', () => {
+test('a sweep takes ten questions; ten steals win too, and nobody goes below zero', () => {
   const { game } = lobby(3);
   playOut(game, () => ({ who: 0, right: true }));
-  assert.equal(game.state.winner, 0);
-  assert.deepEqual(game.state.scores, [10, 0]);
-  assert.equal(game.state.asked, 7, '4 x 1 + 3 x 2');
+  assert.deepEqual([game.state.winner, game.state.scores, game.state.asked], [0, [10, 0], 10]);
   const b = lobby(5).game;
   const lows = [];
   playOut(b, (s) => { lows.push(...s.scores); return { who: 0, right: false, steal: true }; });
   assert.ok(Math.min(...lows) >= 0);
-  assert.deepEqual([b.state.winner, b.state.scores[1], b.state.asked], [1, 10, 10], 'ten steals of one point');
+  assert.deepEqual([b.state.winner, b.state.scores[1], b.state.asked], [1, 10, 10]);
 });
 
-test('a press that goes wrong costs exactly one point in every block', () => {
-  const { game } = lobby(6);
-  const seen = new Set();
-  let before = null;
-  playOut(game, (s) => {
-    if (s.phase === 'ask') before = s.scores[0];
-    return { who: 0, right: s.asked % 2 === 1 };
-  }, () => {
-    const s = game.state;
-    if (s.phase === 'wrong' && !s.stealing && before > 0) { assert.equal(s.scores[0], before - 1); seen.add(s.round); }
-  });
-  assert.ok(seen.size >= 2, [...seen].join());
+test('ten is not enough at 9 x 9: it takes a two-point lead', () => {
+  const { game } = lobby(4);
+  playOut(game, (s) => (s.asked <= 22 ? { who: s.asked % 2, right: true } : { who: 1, right: true }));
+  assert.equal(game.state.winner, 1);
+  assert.deepEqual(game.state.scores, [11, 13]);
 });
 
-test('a match nobody scores in goes on; after question 20 the first to lead wins', () => {
+test('an endless match ends: from the last question on, whoever leads wins', () => {
   const { game } = lobby(8);
   playOut(game, (s) => (s.asked < TUNING.maxQuestions + 2 ? null : { who: 1, right: true }));
   assert.equal(game.state.winner, 1);
   assert.equal(game.state.asked, TUNING.maxQuestions + 2);
-  assert.deepEqual(game.state.scores, [0, 3]);
+  assert.deepEqual(game.state.scores, [0, 1]);
+});
+
+test('a match mixes subjects: never the same one twice in a row', () => {
+  for (let seed = 1; seed <= 20; seed++) {
+    const d = createDealer(seededRng(seed));
+    let last = '';
+    const kinds = new Set();
+    for (let i = 0; i < 16; i++) {
+      const q = d.next(i < 5 ? 0 : i % 2 + 1);
+      assert.notEqual(q.category, last);
+      last = q.category;
+      kinds.add(last);
+    }
+    assert.ok(kinds.size >= 6, String(kinds.size));
+  }
+});
+
+test('music follows the phases, N turns it off, and it stops with the game', () => {
+  const { game, ctx } = lobby(3);
+  const calls = [];
+  ctx.sfx.music = (n) => { if (calls.at(-1) !== n) calls.push(n); };
+  playOut(game, () => ({ who: 0, right: true }));
+  assert.deepEqual(calls.slice(0, 4), ['show', 'think', 'tense', 'think']);
+  assert.equal(calls.at(-1), 'show');
+  game.key('n');
+  run(game, 0.05, emptyHand());
+  assert.equal(calls.at(-1), null);
+  game.key('n');
+  run(game, 0.05, emptyHand());
+  assert.equal(calls.at(-1), 'show');
+  game.stop();
+  assert.equal(calls.at(-1), null);
 });
 
 test('cards: a held thumbs-up leaves two options, once per match; a mistake brings them back for the rival', () => {
@@ -365,7 +394,7 @@ test('the view draws every phase, balanced, and never touches the game rng', () 
   assert.ok(i > 0);
   for (const p of ['round', 'ready', 'ask', 'answer', 'suspense', 'right', 'wrong', 'steal', 'nobody', 'over']) assert.ok(phases.has(p), p);
   assert.equal(g.calls.save || 0, g.calls.restore || 0);
-  const quiet = () => ({ reset() {}, event() {}, update() {}, draw() {} });
+  const quiet = () => ({ reset() {}, release() {}, toggleMusic() {}, event() {}, update() {}, draw() {} });
   const asked = (quizView) => {
     const ctx = fakeCtx({ seed: 21 });
     if (quizView) ctx.quizView = quizView;

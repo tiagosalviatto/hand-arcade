@@ -119,15 +119,11 @@ Programa de auditório para **duas pessoas na mesma câmera**, lado a lado, cada
 | Usar as cartas | joinha | Na sua vez de responder, uma vez por partida: tira duas opções erradas e devolve 3 s. |
 | Revanche | joinha | Na tela final, de qualquer um dos dois. |
 
-Vence quem fizer **10 pontos** primeiro. As perguntas são de escola (português, matemática, ciências, história, geografia, inglês e artes) e sobem de dificuldade e de valor:
+As perguntas são de conhecimentos gerais: filmes, séries, desenhos, música, esportes, games, comida, bichos, ditados, história, Brasil e mundo. O banco tem mais de 230 e nunca repete o assunto em seguida.
 
-| Bloco | Perguntas | Acerto |
-|---|---|---|
-| Aquecimento | 1 a 4 | 1 ponto |
-| Esquentou | 5 a 8 | 2 pontos |
-| Hora da verdade | 9 em diante | 3 pontos |
+**Toda pergunta vale 1 ponto**, da primeira à última: acertou, +1; apertou e errou, −1 (nunca abaixo de zero); roubou a do rival, +1. O que cresce é a dificuldade. Vence quem chegar a **10 com 2 de vantagem**; no 9 a 9, o jogo segue até alguém abrir dois. Na 40ª pergunta, quem estiver na frente vence.
 
-Apertar e errar custa sempre 1 ponto (o placar nunca fica negativo) e passa a pergunta para o rival, que pode roubar 1 ponto. Na 20ª pergunta, quem estiver na frente vence.
+A música de fundo muda com o momento (vinheta, pergunta aberta, vez de responder) e é sintetizada no navegador. A tecla `N` liga e desliga.
 
 O jogador da esquerda da tela é sempre o 1. Sem câmera, os botões são as teclas `A` e `L`, as respostas `1` a `4` e as cartas `J`. As perguntas ficam em `src/games/quiz/questions.js`.
 

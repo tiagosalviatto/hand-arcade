@@ -1,9 +1,10 @@
 // Office Quizz: a game show for two players, one hand each, in front of the same camera.
 // Both keep the hand closed. The question and its four options go up together and the buttons are live at once:
 // opening the hand IS pressing the button. Whoever opens first answers with 1 to 4 fingers. A wrong answer (or
-// none) hands the question to the other player. First to 10 points wins: the blocks go from 1 to 3 points a
-// question, a wrong press always costs a single point, and each player has one help, the cards, called with a
-// thumbs-up while answering: two wrong options leave the screen.
+// none) hands the question to the other player. Every question is worth the same single point from the first to
+// the last, right, wrong or stolen, so no round can decide the match by itself: what grows is the difficulty.
+// First to 10 wins, but only two points clear. Each player has one help, the cards, called with a thumbs-up while
+// answering: two wrong options leave the screen.
 // This file holds the RULES only. Drawing and sound live in quiz/view.js.
 import { createSeats, emptySeat, HAND_TUNING } from './quiz/hands.js';
 import { createDealer, TIERS } from './quiz/questions.js';
@@ -12,19 +13,20 @@ import { createView } from './quiz/view.js';
 export const meta = { id: 'quiz', title: 'Office Quizz', icon: 'icon_quiz' };
 
 export const TUNING = {
-  goal: 10,               // points that win the match
-  // ---- the blocks. questions: how many before the next block. value: points for the player who pressed and got
-  // it right. askTime: seconds to press the button. answerTime: seconds to answer after pressing. suspense: drum
-  // roll before the result.
+  goal: 10,               // points to win...
+  lead: 2,                // ...with at least this many more than the rival, so one question never settles a close match
+  value: 1,               // points for a right answer, the same in every block
+  // ---- the blocks only change the questions. tiers: the levels it takes turns between. askTime: seconds to press
+  // the button. answerTime: seconds to answer after pressing. suspense: drum roll before the result.
   rounds: [
-    { name: 'Aquecimento', questions: 4, tier: 0, value: 1, askTime: 15, answerTime: 7, suspense: 0.8 },
-    { name: 'Esquentou', questions: 4, tier: 1, value: 2, askTime: 15, answerTime: 7, suspense: 1.1 },
-    { name: 'Hora da verdade', questions: Infinity, tier: 2, value: 3, askTime: 16, answerTime: 7, suspense: 1.5 },
+    { name: 'Aquecimento', questions: 5, tiers: [0], askTime: 15, answerTime: 7, suspense: 0.7, hint: 'Perguntas fáceis: ganha a mão mais rápida' },
+    { name: 'Esquentou', questions: 7, tiers: [1, 1, 0], askTime: 15, answerTime: 7, suspense: 0.9, hint: 'Agora precisa pensar um pouco' },
+    { name: 'Hora da verdade', questions: Infinity, tiers: [2, 1], askTime: 16, answerTime: 7, suspense: 1.2, hint: 'As mais difíceis entram em jogo' },
   ],
   penalty: 1,             // points lost by a player who pressed and got it wrong (never below zero)
   stealValue: 1,          // points for answering a question the other player missed
   stealExtra: 1.5,        // extra answer time for a steal: that hand starts closed and its owner was not ready
-  maxQuestions: 20,       // from here on whoever leads wins, so an even match also ends
+  maxQuestions: 40,       // from here on whoever leads wins, so an even match also ends
   // ---- the cards: once per player and match
   helpHold: 0.7,          // thumbs-up held this long while answering
   helpGuard: 0.5,         // not right after the turn starts: the hand is still moving
@@ -103,7 +105,8 @@ export function createGame(ctx) {
 
   const round = () => T.rounds[roundIndex];
   const dead = (o) => struck.includes(o) || removed.includes(o);
-  const prize = () => (stealing ? T.stealValue : round().value);
+  const prize = () => (stealing ? T.stealValue : T.value);
+  const wins = (mine, other) => mine >= T.goal && mine - other >= T.lead;
   const emit = (type, data) => view.event(type, data || {});
 
   function clearKeys() { keys.buzz[0] = false; keys.buzz[1] = false; keys.option = null; keys.confirm = false; keys.help = false; }
@@ -134,7 +137,7 @@ export function createGame(ctx) {
   }
 
   // A right answer to the coming question ends the match for this player.
-  const canWin = () => players.map((p) => p.score + round().value >= T.goal);
+  const canWin = () => players.map((p) => p.score + T.value).map((v, i) => wins(v, players[1 - i].score));
 
   function enterReady() {
     question = null;
@@ -149,7 +152,7 @@ export function createGame(ctx) {
   }
 
   function enterAsk() {
-    question = dealer.next(round().tier);
+    question = dealer.next(round().tiers[qIndex % round().tiers.length]);
     asked += 1;
     timeLimit = round().askTime;
     timeLeft = timeLimit;
@@ -232,7 +235,7 @@ export function createGame(ctx) {
 
   function nextQuestion() {
     const [a, b] = players.map((p) => p.score);
-    if (Math.max(a, b) >= T.goal || (asked >= T.maxQuestions && a !== b)) { finish(); return; }
+    if (wins(a, b) || wins(b, a) || (asked >= T.maxQuestions && a !== b)) { finish(); return; }
     qIndex += 1;
     if (qIndex < round().questions) { enterReady(); return; }
     qIndex = 0;
@@ -335,11 +338,13 @@ export function createGame(ctx) {
     },
 
     // Keyboard version (no camera), also the test entry point: A and L are the two buttons, 1 to 4 answer,
-    // J calls the cards, Enter or space starts.
+    // J calls the cards, N turns the music off and on, Enter or space
+    // starts.
     key(k) {
       if (k === 'a' || k === 'A') keys.buzz[0] = true;
       else if (k === 'l' || k === 'L') keys.buzz[1] = true;
       else if (k === 'j' || k === 'J') keys.help = true;
+      else if (k === 'n' || k === 'N') view.toggleMusic();
       else if (k === 'Enter' || k === ' ') keys.confirm = true;
       else if (k === '1' || k === '2' || k === '3' || k === '4') keys.option = +k - 1;
     },
@@ -407,6 +412,7 @@ export function createGame(ctx) {
       listening = false;
       const layer = ctx.ghost && ctx.ghost.layer;
       if (layer) layer.setMode('auto');
+      view.release();
     },
 
     // Read by the shell: the ring cursor would follow only one of the two hands. The end screen has buttons.
@@ -418,7 +424,7 @@ export function createGame(ctx) {
       return {
         phase, phaseT, round: r, roundIndex, qIndex, asked, question, struck, removed, timeLimit, timeLeft,
         turn, stealing, locked, gain, manual, winner, seats, landmarks, players,
-        goal: T.goal, prize: prize(), canWin: canWin(), last: asked + 1 >= T.maxQuestions,
+        goal: T.goal, lead: T.lead, prize: prize(), canWin: canWin(), last: asked + 1 >= T.maxQuestions,
         // points the answering player would lose right now
         risk: turn >= 0 && !stealing ? Math.min(players[turn].score, T.penalty) : 0,
         helpFrac: turn >= 0 && phase === 'answer' ? Math.min(1, players[turn].helpT / T.helpHold) : 0,

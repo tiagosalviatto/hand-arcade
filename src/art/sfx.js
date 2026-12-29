@@ -1,5 +1,7 @@
-// Synthesized retro sound effects (WebAudio). No audio files.
+// Synthesized retro sound effects (WebAudio). No audio files. Background music lives in music.js.
 // In Node, or anywhere without WebAudio, every method is a silent no-op.
+
+import { createMusic } from './music.js';
 
 export const SOUNDS = [
   'click', 'open', 'close', 'countdown', 'go', 'win', 'lose', 'draw',
@@ -12,6 +14,7 @@ export const SOUNDS = [
 ];
 
 const MASTER_GAIN = 0.25;
+const MUSIC_GAIN = 0.6;           // under the effects: a buzzer or a bell must always cut through
 
 // Each recipe schedules its notes through the helper `h`:
 //   h.tone(type, f0, f1, start, dur, vol)         oscillator with a frequency sweep f0 -> f1
@@ -230,6 +233,7 @@ export function createSfx() {
   let ac = null;
   let master = null;
   let noiseBuf = null;
+  let music = null;
   let muted = false;
   let failed = false;
 
@@ -323,6 +327,21 @@ export function createSfx() {
       try {
         if (master) master.gain.value = muted ? 0 : MASTER_GAIN;
       } catch (e) { /* ignore */ }
+    },
+    // Background music: a track name (see MUSIC in music.js) or null to stop. Asking for the current one is free.
+    music(name) {
+      try {
+        if (!name) { if (music) music.play(null); return; }
+        if (!ensure()) return;
+        resume();
+        if (!music) {
+          const bus = ac.createGain();
+          bus.gain.value = MUSIC_GAIN;
+          bus.connect(master);
+          music = createMusic(ac, bus, getNoise());
+        }
+        music.play(name);
+      } catch (e) { /* never throw from sound */ }
     },
     play(name) {
       if (muted) return;

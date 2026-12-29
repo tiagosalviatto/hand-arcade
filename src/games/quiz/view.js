@@ -44,7 +44,7 @@ const SAY = {
   pass: ['Repassa para o jogador 1!', 'Repassa para o jogador 2!'],
   nobody: ['Ninguém? Era essa!', 'Essa passou batida!', 'Hora de rever a matéria!'],
   hurry: ['Ninguém arrisca?', 'O tempo está acabando!'],
-  round: ['Quem chega a 10 primeiro?', 'Agora vale 2!', 'Vale 3! Tudo pode mudar!'],
+  round: ['Valendo! Ponto a ponto!', 'A coisa esquentou!', 'Quero ver agora!'],
   help: ['Cartas na mesa!', 'Duas erradas fora!'],
   point: ['Pode acabar agora!', 'Essa vale o jogo!'],
   over: ['Jogador 1 venceu!', 'Jogador 2 venceu!'],
@@ -255,6 +255,15 @@ export function createView(ctx, { TUNING, START_BTN }) {
   let confettiT = 0;
   let stampT = 99;                    // "REPASSA" / result stamp clock
 
+  // Music follows the show: a groove for the cards, a sneaky clock while the question is open, a heartbeat for
+  // whoever has the turn.
+  let musicOn = true;
+  function playMusic(phase) {
+    if (typeof ctx.sfx.music !== 'function') return;
+    const show = phase === 'intro' || phase === 'round' || phase === 'over';
+    ctx.sfx.music(!musicOn ? null : show ? 'show' : phase === 'answer' || phase === 'suspense' ? 'tense' : 'think');
+  }
+
   function speak(text, life = 1.6) { bubble = { text, t: 0, life }; }
   function applause(seconds) { clapT = Math.max(clapT, seconds); }
 
@@ -405,25 +414,26 @@ export function createView(ctx, { TUNING, START_BTN }) {
     rr(g, 250, 8, 560, 44, 12); g.fillStyle = OUT; g.fill();
     rr(g, 253, 11, 554, 38, 10); g.fillStyle = '#2a1650'; g.fill();
     label(g, r.name.toUpperCase(), 268, 31, fitText(g, r.name.toUpperCase(), 164, 19, 12, 1).size, GOLD, { align: 'left' });
+    // past the goal (nobody two points clear yet) the lanes slide along, so the leader's last cells stay in view
+    const top = Math.max(info.goal, Math.round(Math.max(shown[0], shown[1])));
     for (let i = 0; i < 2; i++) {
-      const got = Math.round(shown[i]);
-      const near = info.canWin[i] && info.phase !== 'over';
+      const got = Math.round(shown[i]) - (top - info.goal);
       for (let k = 0; k < info.goal; k++) {
         const x = 446 + k * 32;
         const y = 15 + i * 16;
         rr(g, x, y, 28, 13, 4);
-        g.fillStyle = k < got ? COLORS[i].main : near ? `rgba(255,211,77,${0.25 + 0.2 * Math.sin(t * 7)})` : '#4a3578';
+        g.fillStyle = k < got ? COLORS[i].main : info.canWin[i] && k === got ? `rgba(255,211,77,${0.45 + 0.35 * Math.sin(t * 7)})` : '#4a3578';
         g.fill();
         if (k < got) { g.fillStyle = 'rgba(255,255,255,0.35)'; g.fillRect(x + 4, y + 2, 20, 3); }
       }
     }
     g.save(); g.translate(787, 30); g.rotate(Math.sin(t * 2) * 0.08);
-    outlined(g, String(info.goal), 0, 0, 21, GOLD, { stroke: '#7a1844', lw: 6 });
+    outlined(g, String(top), 0, 0, 21, GOLD, { stroke: '#7a1844', lw: 6 });
     g.restore();
-    // right: what is at stake
+    // right: which question this is, and the price of a mistake
     rr(g, 822, 8, 208, 44, 12); g.fillStyle = OUT; g.fill();
     rr(g, 825, 11, 202, 38, 10); g.fillStyle = '#7a1844'; g.fill();
-    label(g, `VALE ${info.stealing ? info.prize : r.value}`, 838, 31, 21, '#ffffff', { align: 'left', font: SHOW });
+    label(g, info.phase === 'round' ? `BLOCO ${info.roundIndex + 1}` : `Nº ${info.asked + (info.phase === 'ready' ? 1 : 0)}`, 838, 31, 21, '#ffffff', { align: 'left', font: SHOW });
     label(g, info.stealing ? 'REPASSE' : `ERROU −${TUNING.penalty}`, 1016, 31, 14, '#ffb3a8', { align: 'right' });
   }
 
@@ -435,7 +445,7 @@ export function createView(ctx, { TUNING, START_BTN }) {
     g.scale(pop, pop * (1 + 0.015 * Math.sin(t * 3)));
     outlined(g, 'OFFICE QUIZZ', 0, 0, 70, GOLD, { stroke: '#7a1844', lw: 16 });
     g.restore();
-    label(g, `Dois jogadores, uma mão cada. Quem fizer ${info.goal} pontos primeiro vence!`, cx, SCR.y + 126, 21, '#cfe0ff');
+    label(g, `Cada acerto vale 1 ponto. Vence quem chegar a ${info.goal} com ${info.lead} de vantagem`, cx, SCR.y + 126, 21, '#cfe0ff');
     const steps = [['fist', 'Mão fechada', 'para esperar'], ['palm', 'Abriu a mão?', 'Apertou o botão!'], ['victory', 'Responda', 'com 1 a 4 dedos']];
     steps.forEach((st, i) => {
       const x = SCR.x + 144 + i * 246;
@@ -470,8 +480,8 @@ export function createView(ctx, { TUNING, START_BTN }) {
     const line = (d, fn) => { const k = at(d); if (k > 0.01) { g.save(); fn(k); g.restore(); } };
     line(0.05, (k) => { g.translate(cx, SCR.y + 58); g.scale(k, k); label(g, `BLOCO ${info.roundIndex + 1}`, 0, 0, 30, '#cfe0ff'); });
     line(0.25, (k) => { g.translate(cx, SCR.y + 128); g.scale(k, k); outlined(g, r.name.toUpperCase(), 0, 0, fitText(g, r.name.toUpperCase(), 660, 78, 40, 1, SHOW).size, GOLD, { stroke: '#7a1844', lw: 16 }); });
-    line(0.8, (k) => { g.translate(cx, SCR.y + 214); g.scale(k, k); label(g, `Cada acerto vale ${r.value} ${r.value > 1 ? 'pontos' : 'ponto'}`, 0, 0, 32, '#ffffff'); });
-    line(1.2, (k) => { g.translate(cx, SCR.y + 264); g.scale(k, k); label(g, `Errou: perde ${TUNING.penalty}, e o rival pode roubar ${TUNING.stealValue}`, 0, 0, 25, '#ffb3a8'); });
+    line(0.8, (k) => { g.translate(cx, SCR.y + 214); g.scale(k, k); label(g, r.hint, 0, 0, 30, '#ffffff'); });
+    line(1.2, (k) => { g.translate(cx, SCR.y + 264); g.scale(k, k); label(g, `Acertou, ganha ${TUNING.value}. Errou, perde ${TUNING.penalty} e o rival pode roubar`, 0, 0, 25, '#ffb3a8'); });
     line(1.6, (k) => { g.translate(cx, SCR.y + 312); g.scale(k, k); label(g, 'Na dúvida, faça um joinha: as cartas tiram duas erradas', 0, 0, 22, '#cfe0ff'); });
   }
 
@@ -479,14 +489,21 @@ export function createView(ctx, { TUNING, START_BTN }) {
     const cx = SCR.x + SCR.w / 2;
     const beat = 1 + 0.03 * Math.sin(t * 6);
     const [a, b] = info.canWin;
-    const top = info.last ? 'Última pergunta: quem estiver na frente vence!' : a && b ? 'Qualquer um pode fechar o jogo!' : a || b ? `${NAMES[a ? 0 : 1]} pode fechar o jogo!` : `Pergunta ${info.asked + 1}`;
-    label(g, top, cx, SCR.y + 64, 27, a || b || info.last ? GOLD : '#cfe0ff');
+    const [pa, pb] = info.players.map((p) => p.score);
+    const tight = Math.min(pa, pb) >= info.goal - 1;       // both at the door: only a two-point lead ends it
+    const top = info.last ? 'Última pergunta: quem estiver na frente vence!' : a || b ? `${NAMES[a ? 0 : 1]} pode fechar o jogo!`
+      : tight ? `Vence quem abrir ${info.lead} de vantagem` : `Pergunta ${info.asked + 1}`;
+    label(g, top, cx, SCR.y + 64, 27, a || b || info.last || tight ? GOLD : '#cfe0ff');
+    // the score, face to face
     g.save(); g.translate(cx, SCR.y + 160); g.scale(beat, beat);
-    outlined(g, `${info.round.value}`, 0, 0, 120, GOLD, { stroke: '#7a1844', lw: 20 });
+    outlined(g, String(pa), -112, 0, 116, COLORS[0].hi, { stroke: COLORS[0].lo, lw: 18 });
+    label(g, '×', 0, 4, 60, '#ffffff', { font: SHOW });
+    outlined(g, String(pb), 112, 0, 116, COLORS[1].hi, { stroke: COLORS[1].lo, lw: 18 });
     g.restore();
-    label(g, info.round.value > 1 ? 'pontos' : 'ponto', cx, SCR.y + 238, 24, '#ffffff');
+    const word = pa === pb ? (pa ? 'Tudo igual!' : 'Começa o jogo!') : `${NAMES[pa > pb ? 0 : 1]} na frente`;
+    label(g, word, cx, SCR.y + 246, 24, '#ffffff');
     const need = info.manual ? '' : info.seats[0].closed && info.seats[1].closed ? 'Lá vem…' : 'Fechem as mãos para ver a pergunta';
-    label(g, need, cx, SCR.y + 306, 27, GOLD);
+    label(g, need, cx, SCR.y + 312, 27, GOLD);
   }
 
   function drawQuestion(g, info) {
@@ -761,7 +778,7 @@ export function createView(ctx, { TUNING, START_BTN }) {
     row(3, 'ERROS', (p) => String(p.stats.wrong));
     row(4, 'REFLEXO', (p) => (p.stats.best === null ? '–' : `${p.stats.best.toFixed(1).replace('.', ',')}s`));
     const diff = Math.abs(info.players[0].score - info.players[1].score);
-    label(g, diff >= 7 ? 'Foi um passeio!' : diff >= 3 ? 'Vitória bonita!' : 'Por um triz!', 110, 326, 19, '#7a1844');
+    label(g, diff >= 6 ? 'Foi um passeio!' : diff >= 3 ? 'Vitória bonita!' : 'Por um triz!', 110, 326, 19, '#7a1844');
     g.restore();
 
     const EB = kit.END_BUTTONS || { again: { x: 400, y: 424, w: 220, h: 72 }, exit: { x: 660, y: 424, w: 220, h: 72 } };
@@ -786,6 +803,8 @@ export function createView(ctx, { TUNING, START_BTN }) {
   }
 
   return {
+    toggleMusic() { musicOn = !musicOn; },
+    release() { if (typeof ctx.sfx.music === 'function') ctx.sfx.music(null); },
     reset() {
       t = 0; bubble = null; qT = 99; tickT = 0; rollT = 0; beatT = 0; clapT = 0; hurried = false; cardStep = 0; fitFor = ''; confettiT = 0; stampT = 99;
       shown[0] = 0; shown[1] = 0; handPts = [null, null]; light.x = 640; light.dim = 0;
@@ -841,7 +860,7 @@ export function createView(ctx, { TUNING, START_BTN }) {
         const c = COLORS[d.who];
         const o = optRect(d.option);
         sfx.play('ding'); sfx.play('fanfare');
-        applause(d.gain >= 3 ? 2.6 : 1.6);
+        applause(1.6);
         scorePop[d.who].x = 1.5;
         fx.flash('#6ee39a', 0.25, 0.2);
         fx.ring(o.x + o.w / 2, o.y + o.h / 2, { r0: 30, r1: 260, life: 0.5, color: '#b9ffcf', width: 8 });
@@ -883,7 +902,7 @@ export function createView(ctx, { TUNING, START_BTN }) {
         const frac = info.timeLimit > 0 ? info.timeLeft / info.timeLimit : 1;
         tickT -= dt;
         if (tickT <= 0 && (info.phase === 'answer' || frac < 0.6)) {
-          if (info.phase === 'answer') { tickT = lerp(0.42, 0.85, clamp01(frac)); sfx.play('beat'); }
+          if (info.phase === 'answer') { tickT = lerp(0.42, 0.85, clamp01(frac)); if (!musicOn) sfx.play('beat'); }
           else { tickT = lerp(0.2, 0.7, clamp01(frac / 0.6)); tickFlip = !tickFlip; sfx.play(tickFlip ? 'tick' : 'tock'); }
         }
         if (info.phase === 'ask' && frac < 0.35 && !hurried) { hurried = true; speak(say(SAY.hurry), 1.6); }
@@ -911,6 +930,7 @@ export function createView(ctx, { TUNING, START_BTN }) {
           confetti(DESK_X[info.winner] + (cos() - 0.5) * 160, 500, 16, [c.main, c.hi, GOLD, '#ffffff'], 0.9);
         }
       }
+      playMusic(info.phase);
       steer(dt, info);
       placeHands(dt, info);
     },

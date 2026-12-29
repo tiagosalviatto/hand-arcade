@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SPRITES, draw } from '../src/art/sprites.js';
 import { SOUNDS, createSfx } from '../src/art/sfx.js';
+import { MUSIC, createMusic } from '../src/art/music.js';
 import { fakeG } from './helpers.mjs';
 
 const EXPECTED_SPRITES = [
@@ -140,6 +141,30 @@ test('with a fake WebAudio: every sound schedules audio, ends under 0.6 s, mute 
     const n = log.starts;
     sfx.play('unknown');
     assert.equal(log.starts, n);
+  } finally {
+    delete globalThis.AudioContext;
+  }
+});
+
+test('music: every track writes notes, changing and stopping never throws, a sleep does not pile up', () => {
+  const log = installFakeAudio();
+  try {
+    const ac = new globalThis.AudioContext();
+    for (const name of MUSIC) {
+      const m = createMusic(ac, ac.createGain(), ac.createBuffer(1, 8, 8000));
+      m.play(name);
+      const before = log.starts;
+      m.schedule(ac.currentTime + 4);
+      assert.ok(log.starts - before > 20, name);
+      ac.currentTime += 600;
+      const slept = log.starts;
+      m.schedule(ac.currentTime + 0.3);
+      assert.ok(log.starts - slept < 40, 'missed bars are skipped');
+      m.play('nope');
+      assert.equal(m.track, null);
+    }
+    const sfx = createSfx();
+    for (const n of [null, 'show', 'think', 'tense', 'tense', null]) assert.doesNotThrow(() => sfx.music(n));
   } finally {
     delete globalThis.AudioContext;
   }

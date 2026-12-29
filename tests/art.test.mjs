@@ -8,13 +8,14 @@ const EXPECTED_SPRITES = [
   'floppy', 'crt', 'mouse', 'pager', 'stapler', 'cdrom', 'keyboard', 'mug', 'memo', 'warning',
   'hand_rock', 'hand_paper', 'hand_scissors', 'pc_tower',
   'printer', 'printer_angry', 'printer_open', 'paper_ball', 'toner_blast', 'shield', 'shockwave', 'coffee', 'heart',
-  'icon_rps', 'icon_duel', 'icon_slice', 'icon_versus', 'icon_close',
+  'icon_rps', 'icon_duel', 'icon_slice', 'icon_versus', 'icon_oral', 'icon_close',
 ];
 
 const EXPECTED_SOUNDS = [
   'click', 'open', 'close', 'countdown', 'go', 'win', 'lose', 'draw',
   'slice', 'combo', 'miss', 'memo', 'strike', 'gameover', 'block', 'blast', 'hit', 'hurt', 'heal', 'charge',
   'hover', 'detect', 'lost', 'resume', 'whoosh', 'pop',
+  'blip', 'blip2', 'paper', 'tick', 'tock', 'lock', 'stamp', 'slam', 'ding', 'buzzer', 'alarm', 'fanfare', 'grumble',
 ];
 
 function balanced(g) {
@@ -22,13 +23,13 @@ function balanced(g) {
 }
 
 test('SPRITES is exactly the contract list, no duplicates', () => {
-  assert.equal(EXPECTED_SPRITES.length, 28);
+  assert.equal(EXPECTED_SPRITES.length, 29);
   assert.equal(new Set(SPRITES).size, SPRITES.length);
   assert.deepEqual([...SPRITES].sort(), [...EXPECTED_SPRITES].sort());
 });
 
 test('SOUNDS is exactly the contract list, no duplicates', () => {
-  assert.equal(EXPECTED_SOUNDS.length, 26);
+  assert.equal(EXPECTED_SOUNDS.length, 39);
   assert.equal(new Set(SOUNDS).size, SOUNDS.length);
   assert.deepEqual([...SOUNDS].sort(), [...EXPECTED_SOUNDS].sort());
 });

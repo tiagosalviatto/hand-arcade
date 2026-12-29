@@ -5,7 +5,7 @@ export const SPRITES = [
   'floppy', 'crt', 'mouse', 'pager', 'stapler', 'cdrom', 'keyboard', 'mug', 'memo', 'warning',
   'hand_rock', 'hand_paper', 'hand_scissors', 'pc_tower',
   'printer', 'printer_angry', 'printer_open', 'paper_ball', 'toner_blast', 'shield', 'shockwave', 'coffee', 'heart',
-  'icon_rps', 'icon_duel', 'icon_slice', 'icon_versus', 'icon_close',
+  'icon_rps', 'icon_duel', 'icon_slice', 'icon_versus', 'icon_oral', 'icon_close',
 ];
 
 // ---------------------------------------------------------------- palette
@@ -516,6 +516,25 @@ function iconVersus(g) {
   poly(g, [[5, -46], [-14, -4], [-3, -4], [-11, 34], [14, -12], [2, -12], [11, -46]], YELLOW, OUT, 3);
 }
 
+// Chamada Oral: a flipchart with a sum and a red question mark.
+function iconOral(g) {
+  line(g, -26, 30, -38, 48, OUT, 8);
+  line(g, 26, 30, 38, 48, OUT, 8);
+  box(g, -46, -44, 92, 76, WHITE, 4);
+  px(g, '#c9ccd6', -42, -40, 84, 6);
+  px(g, '#1d2d6b', -34, -12, 20, 6);                 // +
+  px(g, '#1d2d6b', -27, -19, 6, 20);
+  px(g, '#1d2d6b', -6, -16, 16, 5);                  // =
+  px(g, '#1d2d6b', -6, -7, 16, 5);
+  px(g, RED, 18, -22, 16, 6);                        // ?
+  px(g, RED, 28, -22, 6, 16);
+  px(g, RED, 20, -10, 14, 6);
+  px(g, RED, 20, -10, 6, 12);
+  px(g, RED, 20, 8, 6, 6);
+  px(g, YELLOW, -34, 14, 68, 6);                     // timer bar
+  px(g, OUT, 6, 14, 28, 6);
+}
+
 function iconSlice(g) {
   sub(g, floppy, 0, 0, 0.9);
   line(g, -46, 40, 46, -40, OUT, 9);                 // slash
@@ -535,7 +554,7 @@ const DRAWERS = {
   hand_rock: handRock, hand_paper: handPaper, hand_scissors: handScissors, pc_tower: pcTower,
   printer, printer_angry: printerAngry, printer_open: printerOpen,
   paper_ball: paperBall, toner_blast: tonerBlast, shield, shockwave, coffee, heart,
-  icon_rps: iconRps, icon_duel: iconDuel, icon_slice: iconSlice, icon_versus: iconVersus, icon_close: iconClose,
+  icon_rps: iconRps, icon_duel: iconDuel, icon_slice: iconSlice, icon_versus: iconVersus, icon_oral: iconOral, icon_close: iconClose,
 };
 
 // ---------------------------------------------------------------- public API

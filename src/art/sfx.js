@@ -5,6 +5,8 @@ export const SOUNDS = [
   'click', 'open', 'close', 'countdown', 'go', 'win', 'lose', 'draw',
   'slice', 'combo', 'miss', 'memo', 'strike', 'gameover', 'block', 'blast', 'hit', 'hurt', 'heal', 'charge',
   'hover', 'detect', 'lost', 'resume', 'whoosh', 'pop',
+  // Chamada Oral
+  'blip', 'blip2', 'paper', 'tick', 'tock', 'lock', 'stamp', 'slam', 'ding', 'buzzer', 'alarm', 'fanfare', 'grumble',
 ];
 
 const MASTER_GAIN = 0.25;
@@ -102,6 +104,74 @@ const RECIPES = {
   pop: (h) => {
     h.tone('sine', 900, 300, 0, 0.07, 0.5);
     h.noise('highpass', 2500, 4000, 0, 0.03, 0.15);
+  },
+  // ---- Chamada Oral
+  // the boss's voice: two mumbled syllables the view alternates while a question is written
+  blip: (h) => {
+    h.tone('sawtooth', 150, 118, 0, 0.055, 0.32);
+    h.noise('bandpass', 700, 500, 0, 0.04, 0.12);
+  },
+  blip2: (h) => {
+    h.tone('sawtooth', 186, 140, 0, 0.05, 0.3);
+    h.noise('bandpass', 900, 600, 0, 0.035, 0.1);
+  },
+  paper: (h) => {
+    h.noise('highpass', 1800, 6500, 0, 0.16, 0.4);
+    h.noise('bandpass', 900, 2400, 0.03, 0.1, 0.25);
+  },
+  tick: (h) => {
+    h.noise('highpass', 5000, 7000, 0, 0.018, 0.5);
+    h.tone('sine', 2300, 2100, 0, 0.03, 0.22);
+  },
+  tock: (h) => {
+    h.noise('highpass', 3500, 5000, 0, 0.02, 0.5);
+    h.tone('sine', 1500, 1350, 0, 0.035, 0.26);
+  },
+  lock: (h) => {
+    h.tone('triangle', 660, 660, 0, 0.06, 0.55);
+    h.tone('triangle', 990, 990, 0.055, 0.11, 0.6);
+    h.tone('sine', 1980, 1980, 0.055, 0.09, 0.12);
+  },
+  stamp: (h) => {
+    h.tone('sine', 170, 55, 0, 0.16, 0.95);
+    h.noise('lowpass', 1400, 200, 0, 0.09, 0.8);
+    h.noise('highpass', 3000, 5000, 0, 0.02, 0.25);
+  },
+  slam: (h) => {
+    h.tone('sine', 120, 38, 0, 0.3, 1.0);
+    h.tone('triangle', 82, 40, 0, 0.22, 0.6);
+    h.noise('lowpass', 900, 120, 0, 0.2, 0.9);
+    h.noise('bandpass', 2600, 1800, 0.05, 0.12, 0.22);   // things rattling on the desk
+    h.noise('bandpass', 3400, 2400, 0.13, 0.1, 0.14);
+  },
+  ding: (h) => {
+    h.tone('sine', 2093, 2093, 0, 0.55, 0.5);
+    h.tone('sine', 3136, 3136, 0, 0.4, 0.22);
+    h.tone('sine', 4186, 4186, 0, 0.28, 0.14);
+    h.tone('triangle', 1046, 1046, 0, 0.2, 0.18);
+  },
+  buzzer: (h) => {
+    h.tone('sawtooth', 116, 104, 0, 0.42, 0.55);
+    h.tone('square', 123, 110, 0, 0.42, 0.3);
+    h.tone('sawtooth', 58, 52, 0, 0.42, 0.35);
+  },
+  alarm: (h) => {
+    for (let i = 0; i < 9; i++) {
+      h.tone('square', i % 2 ? 1568 : 1865, i % 2 ? 1568 : 1865, i * 0.055, 0.05, 0.3);
+      h.noise('highpass', 6000, 8000, i * 0.055, 0.02, 0.2);
+    }
+  },
+  fanfare: (h) => {
+    [523, 659, 784, 1047, 1319].forEach((f, i) => {
+      h.tone('triangle', f, f, i * 0.07, i === 4 ? 0.24 : 0.09, 0.5);
+      h.tone('square', f * 2, f * 2, i * 0.07, i === 4 ? 0.2 : 0.06, 0.1);
+    });
+  },
+  grumble: (h) => {
+    h.tone('sawtooth', 96, 78, 0, 0.14, 0.45);
+    h.tone('sawtooth', 88, 70, 0.15, 0.12, 0.4);
+    h.tone('sawtooth', 104, 66, 0.28, 0.22, 0.5);
+    h.noise('lowpass', 500, 300, 0, 0.5, 0.2);
   },
 };
 

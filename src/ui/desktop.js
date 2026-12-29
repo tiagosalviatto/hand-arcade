@@ -66,11 +66,13 @@ const NOOP_FX = {
 // Icon boxes spread across the screen centre.
 export function iconRects(count) {
   const n = Math.max(0, count | 0);
-  const total = n * ICON_SIZE + Math.max(0, n - 1) * ICON_GAP;
+  // The gap shrinks when the row would not fit (five icons), keeping a 40 px margin.
+  const gap = n > 1 ? Math.min(ICON_GAP, (W - 80 - n * ICON_SIZE) / (n - 1)) : 0;
+  const total = n * ICON_SIZE + Math.max(0, n - 1) * gap;
   const x0 = (W - total) / 2;
   const rects = [];
   for (let i = 0; i < n; i++) {
-    rects.push({ x: x0 + i * (ICON_SIZE + ICON_GAP), y: ICON_TOP, w: ICON_SIZE, h: ICON_SIZE });
+    rects.push({ x: x0 + i * (ICON_SIZE + gap), y: ICON_TOP, w: ICON_SIZE, h: ICON_SIZE });
   }
   return rects;
 }

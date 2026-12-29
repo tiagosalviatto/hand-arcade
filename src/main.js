@@ -435,7 +435,9 @@ function boot() {
     }
 
     cursor.update(dt, hand, tr, hot);
-    cursor.draw(g, hand);
+    // A game for two people hides the ring: it would follow only one of them. It comes back over the close button.
+    const shut = lifecycle.current();
+    if (!(shut && shut.game.hideCursor && !hotClose && !paused)) cursor.draw(g, hand);
   }
   window.requestAnimationFrame(frame);
 }

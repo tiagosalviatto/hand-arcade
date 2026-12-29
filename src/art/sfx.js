@@ -7,6 +7,8 @@ export const SOUNDS = [
   'hover', 'detect', 'lost', 'resume', 'whoosh', 'pop',
   // Chamada Oral
   'blip', 'blip2', 'paper', 'tick', 'tock', 'lock', 'stamp', 'slam', 'ding', 'buzzer', 'alarm', 'fanfare', 'grumble',
+  // Office Quizz
+  'buzz1', 'buzz2', 'roll', 'beat', 'applause', 'aww', 'spot', 'jingle',
 ];
 
 const MASTER_GAIN = 0.25;
@@ -172,6 +174,49 @@ const RECIPES = {
     h.tone('sawtooth', 88, 70, 0.15, 0.12, 0.4);
     h.tone('sawtooth', 104, 66, 0.28, 0.22, 0.5);
     h.noise('lowpass', 500, 300, 0, 0.5, 0.2);
+  },
+  // ---- Office Quizz
+  // each player's button has its own voice: low for player 1, high for player 2
+  buzz1: (h) => {
+    h.tone('square', 392, 392, 0, 0.3, 0.5);
+    h.tone('sawtooth', 196, 196, 0, 0.34, 0.45);
+    h.noise('lowpass', 2000, 300, 0, 0.05, 0.7);
+  },
+  buzz2: (h) => {
+    h.tone('square', 659, 659, 0, 0.13, 0.45);
+    h.tone('square', 784, 784, 0.13, 0.2, 0.45);
+    h.tone('sawtooth', 330, 330, 0, 0.32, 0.3);
+    h.noise('lowpass', 2000, 300, 0, 0.05, 0.7);
+  },
+  // half a second of drum roll: the view replays it for as long as the suspense lasts
+  roll: (h) => {
+    for (let i = 0; i < 14; i++) h.noise('bandpass', 420, 260, i * 0.036, 0.05, i % 2 ? 0.55 : 0.75);
+    h.tone('triangle', 92, 98, 0, 0.5, 0.25);
+  },
+  beat: (h) => {
+    h.tone('sine', 96, 46, 0, 0.13, 0.9);
+    h.tone('sine', 84, 42, 0.17, 0.12, 0.6);
+  },
+  applause: (h) => {
+    for (let i = 0; i < 22; i++) {
+      const f = 1300 + ((i * 577) % 1500);
+      h.noise('bandpass', f, f * 0.8, (i * 0.0237) % 0.52, 0.035, 0.35 + ((i * 7) % 5) * 0.08);
+    }
+  },
+  aww: (h) => {
+    [330, 262, 392].forEach((f) => h.tone('triangle', f, f * 0.72, 0, 0.5, 0.3));
+    h.noise('bandpass', 700, 450, 0, 0.45, 0.2);
+  },
+  spot: (h) => {
+    h.tone('square', 90, 70, 0, 0.05, 0.6);
+    h.noise('highpass', 2500, 4000, 0, 0.04, 0.5);
+    h.tone('sine', 1200, 1180, 0.04, 0.2, 0.08);
+  },
+  jingle: (h) => {
+    [392, 523, 659, 523, 784].forEach((f, i) => {
+      h.tone('square', f, f, i * 0.09, i === 4 ? 0.2 : 0.08, 0.35);
+      h.tone('triangle', f / 2, f / 2, i * 0.09, i === 4 ? 0.2 : 0.08, 0.45);
+    });
   },
 };
 

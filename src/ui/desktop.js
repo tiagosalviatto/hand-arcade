@@ -17,6 +17,7 @@ const H = 720;
 const TAU = Math.PI * 2;
 const ICON_SIZE = 200;
 const ICON_GAP = 80;
+const ICON_MIN_GAP = 40; // with six games or more the icons shrink instead of touching each other
 const ICON_TOP = 190;
 const TASKBAR_H = 56;
 const TB_Y = H - TASKBAR_H;
@@ -66,13 +67,15 @@ const NOOP_FX = {
 // Icon boxes spread across the screen centre.
 export function iconRects(count) {
   const n = Math.max(0, count | 0);
-  // The gap shrinks when the row would not fit (five icons), keeping a 40 px margin.
-  const gap = n > 1 ? Math.min(ICON_GAP, (W - 80 - n * ICON_SIZE) / (n - 1)) : 0;
-  const total = n * ICON_SIZE + Math.max(0, n - 1) * gap;
+  // The gap shrinks when the row would not fit (five icons), then the icons do (six), keeping a 40 px margin.
+  const room = W - 80;
+  const size = n * ICON_SIZE < room ? ICON_SIZE : (room - (n - 1) * ICON_MIN_GAP) / n;
+  const gap = n > 1 ? Math.min(ICON_GAP, (room - n * size) / (n - 1)) : 0;
+  const total = n * size + Math.max(0, n - 1) * gap;
   const x0 = (W - total) / 2;
   const rects = [];
   for (let i = 0; i < n; i++) {
-    rects.push({ x: x0 + i * (ICON_SIZE + gap), y: ICON_TOP, w: ICON_SIZE, h: ICON_SIZE });
+    rects.push({ x: x0 + i * (size + gap), y: ICON_TOP + (ICON_SIZE - size) / 2, w: size, h: size });
   }
   return rects;
 }
@@ -351,9 +354,9 @@ export function createDesktop({ games, art, kit, sfx, fx, ghost }) {
         g.stroke();
         g.globalAlpha = Math.min(1, pop);
       }
-      art.draw(g, mod.meta.icon, cx, cy - lp, 160 * sc, {});
+      art.draw(g, mod.meta.icon, cx, cy - lp, r.w * 0.8 * sc, {});
       kit.text(g, mod.meta.title, cx, r.y + r.h + 40 - lp, {
-        size: 22, bold: true, align: 'center', baseline: 'middle', color: PAL.light,
+        size: r.w < ICON_SIZE ? 18 : 22, bold: true, align: 'center', baseline: 'middle', color: PAL.light,
       });
       g.restore();
     }

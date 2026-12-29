@@ -44,6 +44,8 @@ export const TUNING = {
   // Normalized distance within which an unlabelled hand is matched to an existing slot
   // instead of starting a new one.
   matchRadius: 0.3,
+  // Extra distance charged when the handedness labels disagree: decides who is who when two hands cross.
+  labelPenalty: 0.25,
 };
 
 const EPS = 1e-9;
@@ -304,28 +306,37 @@ export function createTracker(opts) {
   function match(raws) {
     const assign = new Array(raws.length).fill(null);
     const used = new Set();
-    // Pass 1: by handedness label.
+    // Pass 1: the closest hand/slot pairs first. A different handedness label only adds to the distance: two
+    // people playing side by side show two RIGHT hands, and the label alone would swap or merge them.
+    const pairs = [];
     raws.forEach((r, i) => {
-      if (!r.handedness) return;
-      const s = slots.find((c) => !used.has(c) && c.handedness === r.handedness);
-      if (s) { assign[i] = s; used.add(s); }
+      for (const s of slots) {
+        const same = !!r.handedness && s.handedness === r.handedness;
+        const differ = !!r.handedness && !!s.handedness && !same;
+        const d = Math.hypot(s.x - r.x, s.y - r.y);
+        if (same || d <= P.matchRadius) pairs.push({ i, s, cost: d + (differ ? P.labelPenalty : 0) });
+      }
     });
-    // Pass 2: nearest free slot, otherwise a new slot.
+    pairs.sort((a, b) => a.cost - b.cost);
+    for (const p of pairs) {
+      if (assign[p.i] || used.has(p.s)) continue;
+      assign[p.i] = p.s;
+      used.add(p.s);
+    }
+    // Pass 2: a hand nobody claimed opens a new slot, or takes over the nearest free one when all are taken.
     raws.forEach((r, i) => {
       if (assign[i]) return;
-      let best = null;
-      let bestD = Infinity;
-      for (const c of slots) {
-        if (used.has(c)) continue;
-        const d = Math.hypot(c.x - r.x, c.y - r.y);
-        if (d < bestD) { best = c; bestD = d; }
-      }
-      let s;
-      if (best && (bestD <= P.matchRadius || slots.length >= P.maxHands)) {
-        s = best;
-      } else {
+      let s = null;
+      if (slots.length < P.maxHands) {
         s = newSlot(nextId++);
         slots.push(s);
+      } else {
+        let bestD = Infinity;
+        for (const c of slots) {
+          if (used.has(c)) continue;
+          const d = Math.hypot(c.x - r.x, c.y - r.y);
+          if (d < bestD) { s = c; bestD = d; }
+        }
       }
       assign[i] = s;
       used.add(s);

@@ -1,0 +1,409 @@
+// Office Quizz: a game show for two players, one hand each, in front of the same camera.
+// Both keep the hand closed. The question and its four options go up together and the buttons are live at once:
+// opening the hand IS pressing the button. Whoever opens first answers with 1 to 4 fingers. A wrong answer (or
+// none) hands the question to the other player. Every round is worth more, costs more and leaves less time.
+// This file holds the RULES only. Drawing and sound live in quiz/view.js.
+import { createSeats, emptySeat, HAND_TUNING } from './quiz/hands.js';
+import { createDealer, TIERS } from './quiz/questions.js';
+import { createView } from './quiz/view.js';
+
+export const meta = { id: 'quiz', title: 'Office Quizz', icon: 'icon_quiz' };
+
+export const TUNING = {
+  // ---- the ladder. value: points for a right answer (the steal is worth the same). penalty: points lost by a
+  // player who pressed the button and got it wrong (never below zero). askTime: seconds to press the button.
+  // answerTime: seconds to answer after pressing. suspense: drum roll before the result.
+  rounds: [
+    { name: 'Estagiário', questions: 4, tier: 0, value: 100, penalty: 0, askTime: 15, answerTime: 7, suspense: 0.7 },
+    { name: 'Analista', questions: 3, tier: 1, value: 200, penalty: 100, askTime: 14, answerTime: 6, suspense: 1.0 },
+    { name: 'Gerente', questions: 3, tier: 2, value: 300, penalty: 300, askTime: 14, answerTime: 5.5, suspense: 1.3 },
+    { name: 'Presidência', questions: 1, tier: 3, value: 1000, penalty: 1000, askTime: 18, answerTime: 6, suspense: 2.2, final: true },
+  ],
+  // played after the last round, one question at a time, while the score is tied
+  tieBreak: { name: 'Desempate', questions: 1, tier: 2, value: 500, penalty: 0, askTime: 14, answerTime: 5.5, suspense: 1.4, tie: true },
+  stealExtra: 1.5,        // extra answer time for a steal: that hand starts closed and its owner was not ready
+  // ---- reading the hands
+  buzzHold: 0.05,         // an open hand must last this long: two camera frames, so one bad frame never presses
+  answerHold: 0.6,        // 1 to 4 fingers held this long lock the answer
+  readGrace: 0.12,        // a reading may flicker for this long without restarting the hold
+  answerGuard: 0.25,      // right after the press the hand is still moving: nothing is read
+  disarmAfter: 0.45,      // a hand out of sight for this long must be seen closed again before it can press
+  rearmHold: 0.1,
+  hands: HAND_TUNING,
+  // ---- flow
+  introHold: 0.9,         // lobby: both buttons tested, then both hands closed for this long
+  roundTime: 3.4,         // round card
+  readyMin: 0.9,          // shortest "hands closed" wait before a question
+  readyHold: 0.45,        // both hands closed for this long releases the question
+  rightTime: 2.0,
+  wrongTime: 1.5,
+  stealTime: 1.1,         // "passed on" card before the other player's clock starts
+  nobodyTime: 2.6,        // nobody got it: the right option is shown
+  endGuard: 1.2,
+  againHold: 0.8,         // a thumbs-up from either player plays again
+};
+
+export const START_BTN = { x: 520, y: 358, w: 240, h: 52 };
+
+const emptyStats = () => ({ right: 0, wrong: 0, steals: 0, buzzes: 0, best: null });
+
+// Test-run option from the address bar: ?rodada=3 starts at round 3.
+function startRound() {
+  if (typeof window === 'undefined' || !window.location) return 0;
+  try {
+    const n = parseInt(new URLSearchParams(window.location.search).get('rodada'), 10);
+    return Number.isFinite(n) ? Math.max(0, Math.min(TUNING.rounds.length - 1, n - 1)) : 0;
+  } catch (e) { return 0; }
+}
+
+// How much the whole ladder is worth, and the points still to be won from a given question on.
+export function pointsLeft(round, index, T = TUNING) {
+  let sum = 0;
+  T.rounds.forEach((r, i) => {
+    if (i > round) sum += r.questions * r.value;
+    else if (i === round) sum += Math.max(0, r.questions - index) * r.value;
+  });
+  return sum;
+}
+
+export function createGame(ctx) {
+  const T = TUNING;
+  const view = (ctx.quizView || createView)(ctx, { TUNING, START_BTN });
+  const reader = createSeats(T.hands);
+  const dealer = createDealer(ctx.rng);
+
+  let phase = 'intro';
+  let phaseT = 0;
+  let roundIndex = 0;         // rounds.length and beyond = tie break
+  let qIndex = 0;             // question inside the round
+  let asked = 0;
+  let question = null;
+  let struck = [];            // options already given wrong
+  let timeLimit = 0;
+  let timeLeft = 0;
+  let turn = -1;              // who is answering
+  let stealing = false;
+  let locked = null;          // option waiting for the result
+  let gain = 0;               // points moved by the last result (negative = lost)
+  let manual = false;         // started from the keyboard: nobody is asked to close a hand
+  let winner = -1;
+  let gateT = 0;
+  let againT = 0;
+  let lastHand = null;
+  let seats = [emptySeat(), emptySeat()];
+  let landmarks = false;
+  let players = [];
+  let listening = false;
+  const keys = { buzz: [false, false], option: null, confirm: false };
+
+  const freshPlayer = () => ({
+    score: 0, stats: emptyStats(), tested: false,
+    armed: false, goneT: 0, closedT: 0, openT: 0, onset: 0,
+    value: 0, holdT: 0, graceT: 0,
+  });
+
+  const round = () => T.rounds[roundIndex] || T.tieBreak;
+  const emit = (type, data) => view.event(type, data || {});
+
+  function clearKeys() { keys.buzz[0] = false; keys.buzz[1] = false; keys.option = null; keys.confirm = false; }
+  function go(next) { phase = next; phaseT = 0; }
+  function clearHold(p) { p.value = 0; p.holdT = 0; p.graceT = 0; }
+
+  function beginMatch() {
+    players = [freshPlayer(), freshPlayer()];
+    roundIndex = startRound();
+    qIndex = 0;
+    asked = 0;
+    question = null;
+    winner = -1;
+    turn = -1;
+    emit('start');
+    enterRound();
+  }
+
+  function enterRound() {
+    question = null;
+    struck = [];
+    turn = -1;
+    locked = null;
+    go('round');
+    emit('round', { index: roundIndex, round: round() });
+  }
+
+  function enterReady() {
+    question = null;
+    struck = [];
+    turn = -1;
+    stealing = false;
+    locked = null;
+    gateT = 0;
+    go('ready');
+    emit('ready', { round: round(), index: qIndex });
+  }
+
+  function enterAsk() {
+    question = dealer.next(round().tier);
+    asked += 1;
+    timeLimit = round().askTime;
+    timeLeft = timeLimit;
+    for (const p of players) { p.armed = true; p.goneT = 0; p.closedT = 0; p.openT = 0; clearHold(p); }
+    go('ask');
+    emit('question', { question, round: round(), limit: timeLimit });
+  }
+
+  function enterAnswer(who, steal) {
+    turn = who;
+    stealing = steal;
+    locked = null;
+    timeLimit = round().answerTime + (steal ? T.stealExtra : 0);
+    timeLeft = timeLimit;
+    clearHold(players[who]);
+    keys.option = null;
+    go('answer');
+    emit('answer', { who, steal });
+  }
+
+  function press(who) {
+    const p = players[who];
+    const time = timeLimit - timeLeft;
+    p.stats.buzzes += 1;
+    if (p.stats.best === null || time < p.stats.best) p.stats.best = time;
+    emit('buzz', { who, time });
+    enterAnswer(who, false);
+  }
+
+  function lock(option) {
+    locked = option;
+    go('suspense');
+    emit('lock', { who: turn, option });
+  }
+
+  function settle() {
+    const p = players[turn];
+    if (locked === question.answer) {
+      gain = round().value;
+      p.score += gain;
+      p.stats.right += 1;
+      if (stealing) p.stats.steals += 1;
+      go('right');
+      emit('right', { who: turn, option: locked, gain, steal: stealing });
+    } else fail(false);
+  }
+
+  // Wrong option, or the answer clock ran out.
+  function fail(timeout) {
+    const p = players[turn];
+    p.stats.wrong += 1;
+    gain = stealing ? 0 : -Math.min(p.score, round().penalty);   // only the player who pressed pays
+    p.score += gain;
+    if (!timeout) struck.push(locked);
+    go('wrong');
+    emit('wrong', { who: turn, option: timeout ? null : locked, gain, timeout, steal: stealing });
+  }
+
+  function showAnswer() {
+    turn = -1;
+    go('nobody');
+    emit('nobody', { answer: question.answer });
+  }
+
+  function nextQuestion() {
+    qIndex += 1;
+    if (qIndex < round().questions) { enterReady(); return; }
+    const tied = players[0].score === players[1].score;
+    if (roundIndex + 1 >= T.rounds.length && !tied) { finish(); return; }
+    qIndex = 0;
+    roundIndex += 1;
+    enterRound();
+  }
+
+  function finish() {
+    winner = players[0].score > players[1].score ? 0 : 1;
+    question = null;
+    turn = -1;
+    againT = 0;
+    go('over');
+    emit('over', { winner, scores: players.map((p) => p.score) });
+  }
+
+  // ---- hands
+
+  // Who pressed in this frame, or -1. Both players are read before anybody wins.
+  function readButtons(dt) {
+    const hits = [];
+    seats.forEach((s, i) => {
+      const p = players[i];
+      if (!s.present) { p.goneT += dt; p.openT = 0; p.closedT = 0; if (p.goneT > T.disarmAfter) p.armed = false; return; }
+      p.goneT = 0;
+      if (s.held) return;                       // no fresh picture of this hand: wait for one
+      if (!p.armed) {
+        p.closedT = s.closed ? p.closedT + dt : 0;
+        if (p.closedT >= T.rearmHold) p.armed = true;
+        return;
+      }
+      if (!s.open) { p.openT = 0; return; }
+      if (p.openT === 0) p.onset = s.openness;
+      p.openT += dt;
+      if (p.openT >= T.buzzHold) hits.push(i);
+    });
+    keys.buzz.forEach((b, i) => { if (b && !hits.includes(i)) hits.push(i); });
+    if (hits.length < 2) return hits.length ? hits[0] : -1;
+    // Same camera frame: the longer-open hand, then the wider one, then a coin.
+    const [a, b] = players;
+    if (a.openT !== b.openT) return a.openT > b.openT ? 0 : 1;
+    if (a.onset !== b.onset) return a.onset > b.onset ? 0 : 1;
+    return ctx.rng() < 0.5 ? 0 : 1;
+  }
+
+  // The option the answering player has just locked, or -1.
+  function readAnswer(dt) {
+    if (keys.option !== null) {
+      const o = keys.option;
+      keys.option = null;
+      if (!struck.includes(o)) return o;
+    }
+    const p = players[turn];
+    const s = seats[turn];
+    if (phaseT < T.answerGuard) return -1;
+    const v = s.present && !struck.includes(s.value - 1) ? s.value : 0;
+    if (v > 0 && v === p.value) { p.holdT += dt; p.graceT = 0; }
+    else if (v > 0) { p.value = v; p.holdT = 0; p.graceT = 0; }
+    else { p.graceT += dt; if (p.graceT > T.readGrace) clearHold(p); }
+    return p.value > 0 && p.holdT >= T.answerHold ? p.value - 1 : -1;
+  }
+
+  const bothClosed = () => manual || (seats[0].closed && seats[1].closed);
+
+  function onKey(ev) {
+    if (ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    game.key(ev.key);
+  }
+
+  const game = {
+    start() {
+      players = [freshPlayer(), freshPlayer()];
+      reader.reset();
+      manual = false;
+      question = null;
+      struck = [];
+      turn = -1;
+      winner = -1;
+      roundIndex = 0;
+      qIndex = 0;
+      gateT = 0;
+      clearKeys();
+      go('intro');
+      if (!listening && typeof window !== 'undefined' && window.addEventListener) {
+        window.addEventListener('keydown', onKey);
+        listening = true;
+      }
+      const layer = ctx.ghost && ctx.ghost.layer;
+      if (layer) layer.setMode('off');         // each player's hand is drawn on their own desk
+      view.reset();
+      emit('intro');
+    },
+
+    // Keyboard version (no camera), also the test entry point: A and L are the two buttons, 1 to 4 answer,
+    // Enter or space starts.
+    key(k) {
+      if (k === 'a' || k === 'A') keys.buzz[0] = true;
+      else if (k === 'l' || k === 'L') keys.buzz[1] = true;
+      else if (k === 'Enter' || k === ' ') keys.confirm = true;
+      else if (k === '1' || k === '2' || k === '3' || k === '4') keys.option = +k - 1;
+    },
+
+    update(dt, hand) {
+      lastHand = hand;
+      const r = reader.read(dt, hand);
+      seats = r.seats;
+      landmarks = r.landmarks;
+      phaseT += dt;
+
+      if (phase === 'intro') {
+        const clicked = hand && hand.pinchStart && !landmarks && ctx.kit.hit(hand, START_BTN.x, START_BTN.y, START_BTN.w, START_BTN.h);
+        seats.forEach((s, i) => {
+          const p = players[i];
+          p.openT = s.open && !s.held ? p.openT + dt : 0;
+          if (!p.tested && p.openT >= T.buzzHold) { p.tested = true; emit('test', { who: i }); }
+        });
+        gateT = players[0].tested && players[1].tested && seats[0].closed && seats[1].closed ? gateT + dt : 0;
+        if (keys.confirm || clicked) { manual = true; beginMatch(); }
+        else if (gateT >= T.introHold) beginMatch();
+      } else if (phase === 'round') {
+        if (phaseT >= T.roundTime) enterReady();
+      } else if (phase === 'ready') {
+        gateT = bothClosed() ? gateT + dt : 0;
+        if (phaseT >= T.readyMin && gateT >= T.readyHold) enterAsk();
+      } else if (phase === 'ask') {
+        timeLeft = Math.max(0, timeLeft - dt);
+        const who = readButtons(dt);
+        if (who >= 0) press(who);
+        else if (timeLeft <= 0) showAnswer();
+      } else if (phase === 'answer') {
+        timeLeft = Math.max(0, timeLeft - dt);
+        const o = readAnswer(dt);
+        if (o >= 0) lock(o);
+        else if (timeLeft <= 0) fail(true);
+      } else if (phase === 'suspense') {
+        if (phaseT >= round().suspense) settle();
+      } else if (phase === 'right') {
+        if (phaseT >= T.rightTime) nextQuestion();
+      } else if (phase === 'wrong') {
+        if (phaseT >= T.wrongTime) {
+          if (stealing) showAnswer();
+          else { turn = 1 - turn; go('steal'); emit('steal', { who: turn }); }
+        }
+      } else if (phase === 'steal') {
+        if (phaseT >= T.stealTime) enterAnswer(turn, true);
+      } else if (phase === 'nobody') {
+        if (phaseT >= T.nobodyTime) nextQuestion();
+      } else if (phase === 'over' && phaseT >= T.endGuard) {
+        const action = ctx.kit.endScreenAction(ctx, hand);
+        againT = seats[0].joinha || seats[1].joinha ? againT + dt : 0;
+        if (action === 'exit') { ctx.exit(); return; }
+        if (action === 'again' || againT >= T.againHold || keys.confirm) beginMatch();
+      }
+      clearKeys();
+      view.update(dt, game.info, hand);
+    },
+
+    draw(g) { view.draw(g, game.info, lastHand); },
+
+    stop() {
+      if (listening && typeof window !== 'undefined' && window.removeEventListener) window.removeEventListener('keydown', onKey);
+      listening = false;
+      const layer = ctx.ghost && ctx.ghost.layer;
+      if (layer) layer.setMode('auto');
+    },
+
+    // Read by the shell: the ring cursor would follow only one of the two hands. The end screen has buttons.
+    get hideCursor() { return landmarks && phase !== 'over'; },
+
+    // Everything the view needs to draw the frame.
+    get info() {
+      const r = round();
+      return {
+        phase, phaseT, round: r, roundIndex, rounds: T.rounds, qIndex, asked, question, struck, timeLimit, timeLeft,
+        turn, stealing, locked, gain, manual, winner, seats, landmarks, players,
+        // points the answering player would lose right now
+        risk: turn >= 0 && !stealing ? Math.min(players[turn].score, r.penalty) : 0,
+        hold: turn >= 0 && phase === 'answer' && players[turn].value > 0
+          ? { option: players[turn].value - 1, frac: Math.min(1, players[turn].holdT / T.answerHold) } : null,
+        gateFrac: Math.min(1, gateT / (phase === 'intro' ? T.introHold : T.readyHold)),
+        againFrac: Math.min(1, againT / T.againHold),
+      };
+    },
+
+    get state() {
+      return {
+        phase, round: roundIndex, qIndex, asked, turn, stealing, locked, winner, manual,
+        scores: players.map((p) => p.score), stats: players.map((p) => ({ ...p.stats })),
+        armed: players.map((p) => p.armed), tested: players.map((p) => p.tested),
+        question: question ? question.text : null, answer: question ? question.answer : null,
+        struck: struck.slice(), timeLeft: +timeLeft.toFixed(3), tiers: TIERS.length,
+      };
+    },
+  };
+  players = [freshPlayer(), freshPlayer()];
+  return game;
+}

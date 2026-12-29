@@ -101,6 +101,34 @@ Corte o hardware velho que voa pela tela. Os objetos entram **por baixo e por ci
 
 ![Tutorial do Corte de Custos: passo 2 de 3, com a lâmina armada e um disquete para cortar](docs/img/slice-tutorial.png)
 
+### Chamada Oral
+
+Conta de cabeça contra o relógio: o chefe escreve no quadro e você responde de 0 a 10 com os dedos das duas mãos. Errar não custa vida; deixar o tempo acabar, sim.
+
+### Office Quizz
+
+![Office Quizz: a pergunta no telão, os dois jogadores nas bancadas e o apresentador apontando para quem apertou o botão](docs/img/quiz.png)
+
+Programa de auditório para **duas pessoas na mesma câmera**, lado a lado, cada uma com uma mão. As duas esperam de mão fechada; a pergunta e as quatro opções aparecem juntas e o botão já está valendo.
+
+| Sinal | Mão | O que faz |
+|---|---|---|
+| Esperar | punho | Libera a pergunta (as duas mãos precisam estar fechadas). |
+| Apertar o botão | mão aberta | Quem abrir antes ganha a vez de responder. |
+| Responder | 1 a 4 dedos | Segure por 0,6 s para travar a opção. |
+| Revanche | joinha | Na tela final, de qualquer um dos dois. |
+
+Errou ou travou? A pergunta passa para o rival, valendo o mesmo. As rodadas sobem de valor e de risco:
+
+| Rodada | Perguntas | Vale | Quem aperta e erra perde |
+|---|---|---|---|
+| Estagiário | 4 | 100 | nada |
+| Analista | 3 | 200 | 100 |
+| Gerente | 3 | 300 | 300 |
+| Presidência | 1 | 1000 | 1000 |
+
+O placar nunca fica negativo, e um empate vai para perguntas de desempate. O jogador da esquerda da tela é sempre o 1. Sem câmera, os botões são as teclas `A` e `L` e as respostas `1` a `4`. As perguntas ficam em `src/games/quiz/questions.js`.
+
 ## Controles gerais
 
 | Ação | Como |
@@ -122,7 +150,8 @@ Parâmetros de URL:
 | Parâmetro | Efeito |
 |---|---|
 | `?input=mouse` | Começa já no modo mouse, sem pedir a câmera. |
-| `?game=rps`, `?game=spell` ou `?game=slice` | Abre direto o jogo. |
+| `?game=` com `rps`, `spell`, `versus`, `slice`, `oral` ou `quiz` | Abre direto o jogo. |
+| `?rodada=3` | O Office Quizz começa na rodada indicada (1 a 4). |
 | `?motion=reduced` | Força o modo de movimento reduzido (o navegador já pede isso com `prefers-reduced-motion`). |
 
 ![O desktop da Sala de Jogos: três ícones, o cursor sobre um deles, a janela da câmera com o esqueleto da mão e a bandeja mostrando "Mão detectada"](docs/img/desktop.png)

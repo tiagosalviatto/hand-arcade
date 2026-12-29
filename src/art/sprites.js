@@ -5,7 +5,7 @@ export const SPRITES = [
   'floppy', 'crt', 'mouse', 'pager', 'stapler', 'cdrom', 'keyboard', 'mug', 'memo', 'warning',
   'hand_rock', 'hand_paper', 'hand_scissors', 'pc_tower',
   'printer', 'printer_angry', 'printer_open', 'paper_ball', 'toner_blast', 'shield', 'shockwave', 'coffee', 'heart',
-  'icon_rps', 'icon_duel', 'icon_slice', 'icon_versus', 'icon_oral', 'icon_close',
+  'icon_rps', 'icon_duel', 'icon_slice', 'icon_versus', 'icon_oral', 'icon_quiz', 'icon_close',
 ];
 
 // ---------------------------------------------------------------- palette
@@ -535,6 +535,29 @@ function iconOral(g) {
   px(g, OUT, 6, 14, 28, 6);
 }
 
+// Office Quizz: two players' buzzers under a marquee with a question mark.
+function iconQuiz(g) {
+  box(g, -46, -46, 92, 58, '#7a1f4d', 4);
+  for (let i = 0; i < 8; i++) {                      // marquee bulbs
+    px(g, i % 2 ? YELLOW : WHITE, -40 + i * 10.6, -41, 6, 6);
+    px(g, i % 2 ? WHITE : YELLOW, -40 + i * 10.6, 1, 6, 6);
+  }
+  px(g, YELLOW, -10, -31, 20, 7);                    // ?
+  px(g, YELLOW, 4, -31, 7, 16);
+  px(g, YELLOW, -3, -19, 14, 6);
+  px(g, YELLOW, -3, -19, 7, 9);
+  px(g, YELLOW, -3, -7, 7, 6);
+  for (const [x, hi, lo] of [[-25, '#4aa3ff', '#1c5fb0'], [25, '#ffa63d', '#b8630c']]) {
+    g.beginPath();                                   // button dome
+    g.arc(x, 32, 15, Math.PI, 0);
+    g.closePath();
+    g.fillStyle = hi; g.fill();
+    g.lineWidth = 4; g.strokeStyle = OUT; g.stroke();
+    px(g, WHITE, x - 8, 22, 6, 4);
+    box(g, x - 21, 32, 42, 14, lo, 4);
+  }
+}
+
 function iconSlice(g) {
   sub(g, floppy, 0, 0, 0.9);
   line(g, -46, 40, 46, -40, OUT, 9);                 // slash
@@ -554,7 +577,7 @@ const DRAWERS = {
   hand_rock: handRock, hand_paper: handPaper, hand_scissors: handScissors, pc_tower: pcTower,
   printer, printer_angry: printerAngry, printer_open: printerOpen,
   paper_ball: paperBall, toner_blast: tonerBlast, shield, shockwave, coffee, heart,
-  icon_rps: iconRps, icon_duel: iconDuel, icon_slice: iconSlice, icon_versus: iconVersus, icon_oral: iconOral, icon_close: iconClose,
+  icon_rps: iconRps, icon_duel: iconDuel, icon_slice: iconSlice, icon_versus: iconVersus, icon_oral: iconOral, icon_quiz: iconQuiz, icon_close: iconClose,
 };
 
 // ---------------------------------------------------------------- public API
